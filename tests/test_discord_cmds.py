@@ -169,7 +169,7 @@ async def _fake_get_client():
 def test_dc_send_writes_and_stores_locally(tmp_path, monkeypatch):
     monkeypatch.setenv("DB_PATH", str(tmp_path / "messages.db"))
 
-    async def fake_send_message(client, channel_id, content):
+    async def fake_send_message(client, channel_id, content, files=None):
         assert channel_id == "c-1"
         assert content == "hello world"
         return {
@@ -194,12 +194,60 @@ def test_dc_send_writes_and_stores_locally(tmp_path, monkeypatch):
     assert stored[0]["content"] == "hello world"
 
 
+def test_dc_send_with_file_forwards_attachment(tmp_path, monkeypatch):
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "messages.db"))
+    image = tmp_path / "pic.png"
+    image.write_bytes(b"\x89PNG\r\n\x1a\nFAKE")
+
+    captured = {}
+
+    async def fake_send_message(client, channel_id, content, files=None):
+        captured["files"] = files
+        return {
+            "msg_id": "556",
+            "channel_id": "c-1",
+            "sender_id": "u-me",
+            "sender_name": "Me",
+            "content": content,
+            "timestamp": datetime(2026, 3, 10, 4, 0, tzinfo=timezone.utc),
+        }
+
+    monkeypatch.setattr(discord_cmds, "get_client", _fake_get_client)
+    monkeypatch.setattr(discord_cmds, "send_message", fake_send_message)
+
+    runner = CliRunner()
+    result = runner.invoke(cli, ["dc", "send", "c-1", "", "--file", str(image), "--yes"])
+
+    assert result.exit_code == 0
+    assert captured["files"] is not None
+    assert [p.name for p in captured["files"]] == ["pic.png"]
+
+
+def test_dc_send_rejects_empty_message(tmp_path, monkeypatch):
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "messages.db"))
+
+    calls = {"n": 0}
+
+    async def fake_send_message(client, channel_id, content, files=None):
+        calls["n"] += 1
+        return {}
+
+    monkeypatch.setattr(discord_cmds, "get_client", _fake_get_client)
+    monkeypatch.setattr(discord_cmds, "send_message", fake_send_message)
+
+    runner = CliRunner()
+    result = runner.invoke(cli, ["dc", "send", "c-1", "--yes"])
+
+    assert result.exit_code == 1
+    assert calls["n"] == 0  # never reached the API
+
+
 def test_dc_send_refuses_without_yes_when_non_interactive(tmp_path, monkeypatch):
     monkeypatch.setenv("DB_PATH", str(tmp_path / "messages.db"))
 
     calls = {"n": 0}
 
-    async def fake_send_message(client, channel_id, content):
+    async def fake_send_message(client, channel_id, content, files=None):
         calls["n"] += 1
         return {}
 

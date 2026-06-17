@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import mimetypes
 import random
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, AsyncGenerator
 
 import httpx
@@ -37,7 +40,9 @@ async def get_client() -> AsyncGenerator[httpx.AsyncClient, None]:
         base_url=API_BASE,
         headers={
             "Authorization": token,
-            "Content-Type": "application/json",
+            # No default Content-Type: httpx sets it per request (application/json
+            # for json bodies, multipart/form-data with a boundary for file uploads).
+            # Hardcoding application/json here would break multipart attachment uploads.
             "User-Agent": CHROME_UA,
             "sec-ch-ua": SEC_CH_UA,
             "sec-ch-ua-mobile": "?0",
@@ -238,18 +243,55 @@ def _parse_message(msg: dict, channel_id: str) -> dict:
     }
 
 
+def _guess_content_type(path: Path) -> str:
+    """Best-effort MIME type for an upload part."""
+    ctype, _ = mimetypes.guess_type(path.name)
+    return ctype or "application/octet-stream"
+
+
+async def _upload(
+    client: httpx.AsyncClient,
+    path: str,
+    content: str,
+    files: list[Path],
+) -> Any:
+    """POST a message with multipart file attachments, with rate limit handling."""
+    parts = [(p.name, p.read_bytes(), _guess_content_type(p)) for p in files]
+    payload = {
+        "content": content,
+        "attachments": [{"id": i, "filename": name} for i, (name, _, _) in enumerate(parts)],
+    }
+    for _ in range(3):
+        response = await client.post(
+            path,
+            data={"payload_json": json.dumps(payload)},
+            files={f"files[{i}]": parts[i] for i in range(len(parts))},
+        )
+        if response.status_code == 429:
+            await _handle_rate_limit(response)
+            continue
+        await _handle_rate_limit(response)
+        response.raise_for_status()
+        return response.json()
+    raise RateLimitError(f"Rate limited after 3 retries: POST {path} (upload)")
+
+
 async def send_message(
     client: httpx.AsyncClient,
     channel_id: str,
     content: str,
+    *,
+    files: list[Path] | None = None,
 ) -> dict:
-    """Send a message to a channel. Returns the created message, parsed."""
-    data = await _mutate(
-        client,
-        "POST",
-        f"/channels/{channel_id}/messages",
-        json_body={"content": content},
-    )
+    """Send a message to a channel, optionally with file attachments.
+
+    Returns the created message, parsed.
+    """
+    path = f"/channels/{channel_id}/messages"
+    if files:
+        data = await _upload(client, path, content, files)
+    else:
+        data = await _mutate(client, "POST", path, json_body={"content": content})
     return _parse_message(data, channel_id)
 
 

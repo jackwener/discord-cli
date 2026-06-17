@@ -9,6 +9,7 @@ from discord_cli.client import (
     _parse_message,
     delete_message,
     edit_message,
+    get_client,
     send_message,
 )
 
@@ -141,3 +142,39 @@ def test_delete_message_returns_none_on_204():
     assert result is None
     assert seen["method"] == "DELETE"
     assert seen["path"] == "/api/v10/channels/c-1/messages/999"
+
+
+def test_send_message_with_file_uses_multipart(tmp_path):
+    image = tmp_path / "pic.png"
+    image.write_bytes(b"\x89PNG\r\n\x1a\nFAKEDATA")
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["method"] = request.method
+        seen["content_type"] = request.headers.get("content-type", "")
+        seen["body"] = request.content
+        return _created_message_response("look at this")
+
+    async def run():
+        async with _mock_client(handler) as client:
+            return await send_message(client, "c-1", "look at this", files=[image])
+
+    msg = asyncio.run(run())
+
+    assert seen["method"] == "POST"
+    assert seen["content_type"].startswith("multipart/form-data")
+    assert b"payload_json" in seen["body"]
+    assert b"pic.png" in seen["body"]
+    assert b"\x89PNG" in seen["body"]
+    assert msg["content"] == "look at this"
+
+
+def test_get_client_omits_default_content_type(monkeypatch):
+    """A hardcoded application/json default would break multipart uploads."""
+    monkeypatch.setenv("DISCORD_TOKEN", "test-token")
+
+    async def run():
+        async with get_client() as client:
+            return client.headers.get("content-type")
+
+    assert asyncio.run(run()) is None

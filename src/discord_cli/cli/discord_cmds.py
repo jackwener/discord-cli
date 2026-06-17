@@ -3,6 +3,7 @@
 import asyncio
 import sys
 from contextlib import suppress
+from pathlib import Path
 
 import click
 import httpx
@@ -584,18 +585,44 @@ def dc_info(guild: str, as_json: bool, as_yaml: bool):
 
 @discord_group.command("send")
 @click.argument("channel")
-@click.argument("content")
+@click.argument("content", required=False, default="")
+@click.option(
+    "-f",
+    "--file",
+    "files",
+    multiple=True,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Attach a file to the message (repeatable).",
+)
 @click.option("-y", "--yes", is_flag=True, help="Skip the confirmation prompt")
 @structured_output_options
-def dc_send(channel: str, content: str, yes: bool, as_json: bool, as_yaml: bool):
-    """Send a message with CONTENT to CHANNEL (channel ID)."""
-    _confirm_write(
-        f"Send this message to channel {channel}?", yes=yes, as_json=as_json, as_yaml=as_yaml
+def dc_send(
+    channel: str, content: str, files: tuple[Path, ...], yes: bool, as_json: bool, as_yaml: bool
+):
+    """Send a message with CONTENT to CHANNEL (channel ID).
+
+    Attach one or more files with --file; CONTENT may be empty when sending files only.
+    """
+    if not content and not files:
+        if not emit_error(
+            "empty_message",
+            "Nothing to send: provide CONTENT and/or --file.",
+            as_json=as_json,
+            as_yaml=as_yaml,
+        ):
+            console.print("[red]Nothing to send: provide CONTENT and/or --file.[/red]")
+        raise SystemExit(1)
+
+    summary = (
+        f"Send this message + {len(files)} file(s) to channel {channel}?"
+        if files
+        else f"Send this message to channel {channel}?"
     )
+    _confirm_write(summary, yes=yes, as_json=as_json, as_yaml=as_yaml)
 
     async def _run():
         async with get_client() as client:
-            return await send_message(client, channel, content)
+            return await send_message(client, channel, content, files=list(files) or None)
 
     try:
         msg = asyncio.run(_run())
@@ -607,7 +634,8 @@ def dc_send(channel: str, content: str, yes: bool, as_json: bool, as_yaml: bool)
 
     if emit_structured({"sent": _public_message(msg)}, as_json=as_json, as_yaml=as_yaml):
         return
-    console.print(f"[green]✓[/green] Sent message {msg['msg_id']} to {channel}")
+    suffix = f" with {len(files)} file(s)" if files else ""
+    console.print(f"[green]✓[/green] Sent message {msg['msg_id']}{suffix} to {channel}")
 
 
 @discord_group.command("edit")
