@@ -1,14 +1,18 @@
 """Discord subcommands — guilds, channels, history, sync, sync-all, search, members."""
 
 import asyncio
+import sys
 from contextlib import suppress
 
 import click
+import httpx
 from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.table import Table
 
 from ..client import (
+    delete_message,
+    edit_message,
     fetch_messages,
     get_client,
     get_guild_info,
@@ -17,11 +21,66 @@ from ..client import (
     list_members,
     resolve_guild_id,
     search_guild_messages,
+    send_message,
 )
 from ..db import MessageDB
 from ._output import emit_error, emit_structured, structured_output_options
 
 console = Console(stderr=True)
+
+_WRITE_WARNING = (
+    "[yellow]Warning:[/yellow] this writes to Discord using your user token. "
+    "Automated sending, editing, or deleting can violate Discord's terms and put "
+    "your account at risk. Use only on accounts you control, sparingly, at your own risk."
+)
+
+
+def _confirm_write(summary: str, *, yes: bool, as_json: bool, as_yaml: bool) -> None:
+    """Print the user-token warning and gate a write action behind confirmation.
+
+    Proceeds on ``yes``. In an interactive terminal, prompts for confirmation.
+    In a non-interactive session, refuses unless ``--yes`` was given so a script
+    can never write silently. Raises SystemExit to stop the command otherwise.
+    """
+    console.print(_WRITE_WARNING)
+    if yes:
+        return
+    if not sys.stdin.isatty():
+        if not emit_error(
+            "confirmation_required",
+            "Refusing to write in non-interactive mode without --yes.",
+            as_json=as_json,
+            as_yaml=as_yaml,
+        ):
+            console.print("[red]Refusing to write in non-interactive mode without --yes.[/red]")
+        raise SystemExit(1)
+    if not click.confirm(summary, default=False):
+        console.print("[yellow]Aborted.[/yellow]")
+        raise SystemExit(0)
+
+
+def _public_message(msg: dict) -> dict:
+    """Project a parsed message into a JSON/YAML-friendly payload."""
+    ts = msg.get("timestamp")
+    return {
+        "msg_id": msg.get("msg_id"),
+        "channel_id": msg.get("channel_id"),
+        "sender_name": msg.get("sender_name"),
+        "content": msg.get("content"),
+        "timestamp": ts.isoformat() if hasattr(ts, "isoformat") else ts,
+    }
+
+
+def _fail_http(exc: httpx.HTTPStatusError, *, as_json: bool, as_yaml: bool) -> None:
+    """Emit a clean error for a failed Discord write and stop the command."""
+    code = exc.response.status_code
+    label = {401: "unauthorized", 403: "forbidden", 404: "not_found"}.get(code, "http_error")
+    message = f"Discord API returned HTTP {code}."
+    if not emit_error(
+        label, message, as_json=as_json, as_yaml=as_yaml, details={"status_code": code}
+    ):
+        console.print(f"[red]✗[/red] {message}")
+    raise SystemExit(1)
 
 
 @click.group("dc")
@@ -129,7 +188,12 @@ def dc_channels(guild: str, as_json: bool, as_yaml: bool):
         async with get_client() as client:
             guild_id = await resolve_guild_id(client, guild)
             if not guild_id:
-                if emit_error("guild_not_found", f"Guild '{guild}' not found.", as_json=as_json, as_yaml=as_yaml):
+                if emit_error(
+                    "guild_not_found",
+                    f"Guild '{guild}' not found.",
+                    as_json=as_json,
+                    as_yaml=as_yaml,
+                ):
                     raise SystemExit(1) from None
                 console.print(f"[red]Guild '{guild}' not found.[/red]")
                 return []
@@ -160,7 +224,14 @@ def dc_channels(guild: str, as_json: bool, as_yaml: bool):
 @click.option("--guild-name", help="Guild name to store with messages")
 @click.option("--channel-name", help="Channel name to store with messages")
 @structured_output_options
-def dc_history(channel: str, limit: int, guild_name: str | None, channel_name: str | None, as_json: bool, as_yaml: bool):
+def dc_history(
+    channel: str,
+    limit: int,
+    guild_name: str | None,
+    channel_name: str | None,
+    as_json: bool,
+    as_yaml: bool,
+):
     """Fetch historical messages from CHANNEL (channel ID)."""
 
     async def _run():
@@ -242,8 +313,15 @@ def dc_sync(channel: str, limit: int, as_json: bool, as_yaml: bool):
 @discord_group.command("tail")
 @click.argument("channel")
 @click.option("-n", "--limit", default=20, help="Show last N messages before following")
-@click.option("--interval", default=5.0, type=click.FloatRange(min=0.5), help="Polling interval in seconds")
-@click.option("--poll-limit", default=100, type=click.IntRange(1, 100), help="Max new messages fetched per poll")
+@click.option(
+    "--interval", default=5.0, type=click.FloatRange(min=0.5), help="Polling interval in seconds"
+)
+@click.option(
+    "--poll-limit",
+    default=100,
+    type=click.IntRange(1, 100),
+    help="Max new messages fetched per poll",
+)
 @click.option("--store/--no-store", default=True, help="Store tailed messages in local SQLite")
 @click.option("--once", is_flag=True, help="Show initial snapshot and exit")
 def dc_tail(channel: str, limit: int, interval: float, poll_limit: int, store: bool, once: bool):
@@ -360,7 +438,9 @@ def dc_sync_all(limit: int):
 
     results = asyncio.run(_run())
     total_new = sum(results.values())
-    console.print(f"\n[green]✓[/green] Synced {total_new} new messages across {len(results)} channels")
+    console.print(
+        f"\n[green]✓[/green] Synced {total_new} new messages across {len(results)} channels"
+    )
 
 
 @discord_group.command("search")
@@ -369,18 +449,27 @@ def dc_sync_all(limit: int):
 @click.option("-c", "--channel", help="Filter by channel ID")
 @click.option("-n", "--limit", default=25, help="Max results")
 @structured_output_options
-def dc_search(guild: str, keyword: str, channel: str | None, limit: int, as_json: bool, as_yaml: bool):
+def dc_search(
+    guild: str, keyword: str, channel: str | None, limit: int, as_json: bool, as_yaml: bool
+):
     """Search messages in a GUILD by KEYWORD (Discord native search)."""
 
     async def _run():
         async with get_client() as client:
             guild_id = await resolve_guild_id(client, guild)
             if not guild_id:
-                if emit_error("guild_not_found", f"Guild '{guild}' not found.", as_json=as_json, as_yaml=as_yaml):
+                if emit_error(
+                    "guild_not_found",
+                    f"Guild '{guild}' not found.",
+                    as_json=as_json,
+                    as_yaml=as_yaml,
+                ):
                     raise SystemExit(1) from None
                 console.print(f"[red]Guild '{guild}' not found.[/red]")
                 return []
-            return await search_guild_messages(client, guild_id, keyword, channel_id=channel, limit=limit)
+            return await search_guild_messages(
+                client, guild_id, keyword, channel_id=channel, limit=limit
+            )
 
     results = asyncio.run(_run())
 
@@ -413,7 +502,12 @@ def dc_members(guild: str, limit: int, as_json: bool, as_yaml: bool):
         async with get_client() as client:
             guild_id = await resolve_guild_id(client, guild)
             if not guild_id:
-                if emit_error("guild_not_found", f"Guild '{guild}' not found.", as_json=as_json, as_yaml=as_yaml):
+                if emit_error(
+                    "guild_not_found",
+                    f"Guild '{guild}' not found.",
+                    as_json=as_json,
+                    as_yaml=as_yaml,
+                ):
                     raise SystemExit(1) from None
                 console.print(f"[red]Guild '{guild}' not found.[/red]")
                 return []
@@ -460,7 +554,12 @@ def dc_info(guild: str, as_json: bool, as_yaml: bool):
         async with get_client() as client:
             guild_id = await resolve_guild_id(client, guild)
             if not guild_id:
-                if emit_error("guild_not_found", f"Could not find guild: {guild}", as_json=as_json, as_yaml=as_yaml):
+                if emit_error(
+                    "guild_not_found",
+                    f"Could not find guild: {guild}",
+                    as_json=as_json,
+                    as_yaml=as_yaml,
+                ):
                     raise SystemExit(1) from None
                 return None
             return await get_guild_info(client, guild_id)
@@ -481,3 +580,100 @@ def dc_info(guild: str, as_json: bool, as_yaml: bool):
         table.add_row(k, str(v) if v is not None else "—")
 
     console.print(table)
+
+
+@discord_group.command("send")
+@click.argument("channel")
+@click.argument("content")
+@click.option("-y", "--yes", is_flag=True, help="Skip the confirmation prompt")
+@structured_output_options
+def dc_send(channel: str, content: str, yes: bool, as_json: bool, as_yaml: bool):
+    """Send a message with CONTENT to CHANNEL (channel ID)."""
+    _confirm_write(
+        f"Send this message to channel {channel}?", yes=yes, as_json=as_json, as_yaml=as_yaml
+    )
+
+    async def _run():
+        async with get_client() as client:
+            return await send_message(client, channel, content)
+
+    try:
+        msg = asyncio.run(_run())
+    except httpx.HTTPStatusError as exc:
+        _fail_http(exc, as_json=as_json, as_yaml=as_yaml)
+
+    with MessageDB() as db:
+        db.insert_batch([msg])
+
+    if emit_structured({"sent": _public_message(msg)}, as_json=as_json, as_yaml=as_yaml):
+        return
+    console.print(f"[green]✓[/green] Sent message {msg['msg_id']} to {channel}")
+
+
+@discord_group.command("edit")
+@click.argument("channel")
+@click.argument("message_id")
+@click.argument("content")
+@click.option("-y", "--yes", is_flag=True, help="Skip the confirmation prompt")
+@structured_output_options
+def dc_edit(channel: str, message_id: str, content: str, yes: bool, as_json: bool, as_yaml: bool):
+    """Edit your own MESSAGE_ID in CHANNEL to the new CONTENT."""
+    _confirm_write(
+        f"Edit message {message_id} in channel {channel}?",
+        yes=yes,
+        as_json=as_json,
+        as_yaml=as_yaml,
+    )
+
+    async def _run():
+        async with get_client() as client:
+            return await edit_message(client, channel, message_id, content)
+
+    try:
+        msg = asyncio.run(_run())
+    except httpx.HTTPStatusError as exc:
+        _fail_http(exc, as_json=as_json, as_yaml=as_yaml)
+
+    with MessageDB() as db:
+        db.update_message(channel, message_id, msg["content"])
+
+    if emit_structured({"edited": _public_message(msg)}, as_json=as_json, as_yaml=as_yaml):
+        return
+    console.print(f"[green]✓[/green] Edited message {message_id} in {channel}")
+
+
+@discord_group.command("delete")
+@click.argument("channel")
+@click.argument("message_id")
+@click.option("-y", "--yes", is_flag=True, help="Skip the confirmation prompt")
+@structured_output_options
+def dc_delete(channel: str, message_id: str, yes: bool, as_json: bool, as_yaml: bool):
+    """Delete MESSAGE_ID in CHANNEL (your own message, or with Manage Messages)."""
+    _confirm_write(
+        f"Delete message {message_id} in channel {channel}? This cannot be undone.",
+        yes=yes,
+        as_json=as_json,
+        as_yaml=as_yaml,
+    )
+
+    async def _run():
+        async with get_client() as client:
+            await delete_message(client, channel, message_id)
+
+    try:
+        asyncio.run(_run())
+    except httpx.HTTPStatusError as exc:
+        _fail_http(exc, as_json=as_json, as_yaml=as_yaml)
+
+    with MessageDB() as db:
+        removed = db.delete_message(channel, message_id)
+
+    payload = {
+        "deleted": True,
+        "channel_id": channel,
+        "msg_id": message_id,
+        "local_rows_removed": removed,
+    }
+    if emit_structured(payload, as_json=as_json, as_yaml=as_yaml):
+        return
+    console.print(f"[green]✓[/green] Deleted message {message_id} in {channel}")

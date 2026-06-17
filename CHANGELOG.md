@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Preserve attachment CDN URLs in stored message content so images and files stay retrievable from `export`, `search`, and `recent` output.
+- Add write commands `dc send`, `dc edit`, and `dc delete`. Each prints a user-token risk warning, requires confirmation (or `--yes`) and refuses to run unconfirmed in non-interactive sessions, and keeps the local SQLite mirror in sync.
 
 ## 0.2.3
 

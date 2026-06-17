@@ -73,6 +73,30 @@ async def _get(client: httpx.AsyncClient, path: str, **params: Any) -> Any:
     raise RateLimitError(f"Rate limited after 3 retries: {path}")
 
 
+async def _mutate(
+    client: httpx.AsyncClient,
+    method: str,
+    path: str,
+    *,
+    json_body: dict | None = None,
+) -> Any:
+    """Write request (POST/PATCH/DELETE) with rate limit handling and retry.
+
+    Returns the parsed JSON body, or None for empty (204) responses.
+    """
+    for _ in range(3):
+        response = await client.request(method, path, json=json_body)
+        if response.status_code == 429:
+            await _handle_rate_limit(response)
+            continue
+        await _handle_rate_limit(response)
+        response.raise_for_status()
+        if response.status_code == 204 or not response.content:
+            return None
+        return response.json()
+    raise RateLimitError(f"Rate limited after 3 retries: {method} {path}")
+
+
 async def list_guilds(client: httpx.AsyncClient) -> list[dict]:
     """List all guilds (servers) the user has joined."""
     data = await _get(client, "/users/@me/guilds")
@@ -212,6 +236,46 @@ def _parse_message(msg: dict, channel_id: str) -> dict:
         "content": "\n".join(content_parts),
         "timestamp": timestamp,
     }
+
+
+async def send_message(
+    client: httpx.AsyncClient,
+    channel_id: str,
+    content: str,
+) -> dict:
+    """Send a message to a channel. Returns the created message, parsed."""
+    data = await _mutate(
+        client,
+        "POST",
+        f"/channels/{channel_id}/messages",
+        json_body={"content": content},
+    )
+    return _parse_message(data, channel_id)
+
+
+async def edit_message(
+    client: httpx.AsyncClient,
+    channel_id: str,
+    message_id: str,
+    content: str,
+) -> dict:
+    """Edit one of your own messages. Returns the updated message, parsed."""
+    data = await _mutate(
+        client,
+        "PATCH",
+        f"/channels/{channel_id}/messages/{message_id}",
+        json_body={"content": content},
+    )
+    return _parse_message(data, channel_id)
+
+
+async def delete_message(
+    client: httpx.AsyncClient,
+    channel_id: str,
+    message_id: str,
+) -> None:
+    """Delete a message by ID (must be your own, or need Manage Messages)."""
+    await _mutate(client, "DELETE", f"/channels/{channel_id}/messages/{message_id}")
 
 
 async def get_guild_info(client: httpx.AsyncClient, guild_id: str) -> dict | None:
