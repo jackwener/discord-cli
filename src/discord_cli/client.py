@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import mimetypes
 import random
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, AsyncGenerator
 
 import httpx
@@ -37,7 +40,9 @@ async def get_client() -> AsyncGenerator[httpx.AsyncClient, None]:
         base_url=API_BASE,
         headers={
             "Authorization": token,
-            "Content-Type": "application/json",
+            # No default Content-Type: httpx sets it per request (application/json
+            # for json bodies, multipart/form-data with a boundary for file uploads).
+            # Hardcoding application/json here would break multipart attachment uploads.
             "User-Agent": CHROME_UA,
             "sec-ch-ua": SEC_CH_UA,
             "sec-ch-ua-mobile": "?0",
@@ -71,6 +76,30 @@ async def _get(client: httpx.AsyncClient, path: str, **params: Any) -> Any:
         response.raise_for_status()
         return response.json()
     raise RateLimitError(f"Rate limited after 3 retries: {path}")
+
+
+async def _mutate(
+    client: httpx.AsyncClient,
+    method: str,
+    path: str,
+    *,
+    json_body: dict | None = None,
+) -> Any:
+    """Write request (POST/PATCH/DELETE) with rate limit handling and retry.
+
+    Returns the parsed JSON body, or None for empty (204) responses.
+    """
+    for _ in range(3):
+        response = await client.request(method, path, json=json_body)
+        if response.status_code == 429:
+            await _handle_rate_limit(response)
+            continue
+        await _handle_rate_limit(response)
+        response.raise_for_status()
+        if response.status_code == 204 or not response.content:
+            return None
+        return response.json()
+    raise RateLimitError(f"Rate limited after 3 retries: {method} {path}")
 
 
 async def list_guilds(client: httpx.AsyncClient) -> list[dict]:
@@ -193,7 +222,13 @@ def _parse_message(msg: dict, channel_id: str) -> dict:
     if msg.get("content"):
         content_parts.append(msg["content"])
     for att in msg.get("attachments", []):
-        content_parts.append(f"[attachment: {att.get('filename', 'file')}]")
+        filename = att.get("filename", "file")
+        # Preserve the CDN URL so images/files stay retrievable from stored content.
+        url = att.get("url") or att.get("proxy_url")
+        if url:
+            content_parts.append(f"[attachment: {filename}]({url})")
+        else:
+            content_parts.append(f"[attachment: {filename}]")
     for embed in msg.get("embeds", []):
         if title := embed.get("title"):
             content_parts.append(f"[embed: {title}]")
@@ -206,6 +241,83 @@ def _parse_message(msg: dict, channel_id: str) -> dict:
         "content": "\n".join(content_parts),
         "timestamp": timestamp,
     }
+
+
+def _guess_content_type(path: Path) -> str:
+    """Best-effort MIME type for an upload part."""
+    ctype, _ = mimetypes.guess_type(path.name)
+    return ctype or "application/octet-stream"
+
+
+async def _upload(
+    client: httpx.AsyncClient,
+    path: str,
+    content: str,
+    files: list[Path],
+) -> Any:
+    """POST a message with multipart file attachments, with rate limit handling."""
+    parts = [(p.name, p.read_bytes(), _guess_content_type(p)) for p in files]
+    payload = {
+        "content": content,
+        "attachments": [{"id": i, "filename": name} for i, (name, _, _) in enumerate(parts)],
+    }
+    for _ in range(3):
+        response = await client.post(
+            path,
+            data={"payload_json": json.dumps(payload)},
+            files={f"files[{i}]": parts[i] for i in range(len(parts))},
+        )
+        if response.status_code == 429:
+            await _handle_rate_limit(response)
+            continue
+        await _handle_rate_limit(response)
+        response.raise_for_status()
+        return response.json()
+    raise RateLimitError(f"Rate limited after 3 retries: POST {path} (upload)")
+
+
+async def send_message(
+    client: httpx.AsyncClient,
+    channel_id: str,
+    content: str,
+    *,
+    files: list[Path] | None = None,
+) -> dict:
+    """Send a message to a channel, optionally with file attachments.
+
+    Returns the created message, parsed.
+    """
+    path = f"/channels/{channel_id}/messages"
+    if files:
+        data = await _upload(client, path, content, files)
+    else:
+        data = await _mutate(client, "POST", path, json_body={"content": content})
+    return _parse_message(data, channel_id)
+
+
+async def edit_message(
+    client: httpx.AsyncClient,
+    channel_id: str,
+    message_id: str,
+    content: str,
+) -> dict:
+    """Edit one of your own messages. Returns the updated message, parsed."""
+    data = await _mutate(
+        client,
+        "PATCH",
+        f"/channels/{channel_id}/messages/{message_id}",
+        json_body={"content": content},
+    )
+    return _parse_message(data, channel_id)
+
+
+async def delete_message(
+    client: httpx.AsyncClient,
+    channel_id: str,
+    message_id: str,
+) -> None:
+    """Delete a message by ID (must be your own, or need Manage Messages)."""
+    await _mutate(client, "DELETE", f"/channels/{channel_id}/messages/{message_id}")
 
 
 async def get_guild_info(client: httpx.AsyncClient, guild_id: str) -> dict | None:

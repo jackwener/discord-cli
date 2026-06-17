@@ -159,3 +159,135 @@ def test_dc_sync_all_discovers_channels_from_api(tmp_path, monkeypatch):
     assert [msg["msg_id"] for msg in stored] == ["101"]
     assert stored[0]["guild_name"] == "Dev"
     assert stored[0]["channel_name"] == "general"
+
+
+@asynccontextmanager
+async def _fake_get_client():
+    yield object()
+
+
+def test_dc_send_writes_and_stores_locally(tmp_path, monkeypatch):
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "messages.db"))
+
+    async def fake_send_message(client, channel_id, content, files=None):
+        assert channel_id == "c-1"
+        assert content == "hello world"
+        return {
+            "msg_id": "555",
+            "channel_id": "c-1",
+            "sender_id": "u-me",
+            "sender_name": "Me",
+            "content": "hello world",
+            "timestamp": datetime(2026, 3, 10, 4, 0, tzinfo=timezone.utc),
+        }
+
+    monkeypatch.setattr(discord_cmds, "get_client", _fake_get_client)
+    monkeypatch.setattr(discord_cmds, "send_message", fake_send_message)
+
+    runner = CliRunner()
+    result = runner.invoke(cli, ["dc", "send", "c-1", "hello world", "--yes"])
+
+    assert result.exit_code == 0
+    with MessageDB() as db:
+        stored = db.get_latest(channel_id="c-1", limit=10)
+    assert [m["msg_id"] for m in stored] == ["555"]
+    assert stored[0]["content"] == "hello world"
+
+
+def test_dc_send_with_file_forwards_attachment(tmp_path, monkeypatch):
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "messages.db"))
+    image = tmp_path / "pic.png"
+    image.write_bytes(b"\x89PNG\r\n\x1a\nFAKE")
+
+    captured = {}
+
+    async def fake_send_message(client, channel_id, content, files=None):
+        captured["files"] = files
+        return {
+            "msg_id": "556",
+            "channel_id": "c-1",
+            "sender_id": "u-me",
+            "sender_name": "Me",
+            "content": content,
+            "timestamp": datetime(2026, 3, 10, 4, 0, tzinfo=timezone.utc),
+        }
+
+    monkeypatch.setattr(discord_cmds, "get_client", _fake_get_client)
+    monkeypatch.setattr(discord_cmds, "send_message", fake_send_message)
+
+    runner = CliRunner()
+    result = runner.invoke(cli, ["dc", "send", "c-1", "", "--file", str(image), "--yes"])
+
+    assert result.exit_code == 0
+    assert captured["files"] is not None
+    assert [p.name for p in captured["files"]] == ["pic.png"]
+
+
+def test_dc_send_rejects_empty_message(tmp_path, monkeypatch):
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "messages.db"))
+
+    calls = {"n": 0}
+
+    async def fake_send_message(client, channel_id, content, files=None):
+        calls["n"] += 1
+        return {}
+
+    monkeypatch.setattr(discord_cmds, "get_client", _fake_get_client)
+    monkeypatch.setattr(discord_cmds, "send_message", fake_send_message)
+
+    runner = CliRunner()
+    result = runner.invoke(cli, ["dc", "send", "c-1", "--yes"])
+
+    assert result.exit_code == 1
+    assert calls["n"] == 0  # never reached the API
+
+
+def test_dc_send_refuses_without_yes_when_non_interactive(tmp_path, monkeypatch):
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "messages.db"))
+
+    calls = {"n": 0}
+
+    async def fake_send_message(client, channel_id, content, files=None):
+        calls["n"] += 1
+        return {}
+
+    monkeypatch.setattr(discord_cmds, "get_client", _fake_get_client)
+    monkeypatch.setattr(discord_cmds, "send_message", fake_send_message)
+
+    runner = CliRunner()
+    result = runner.invoke(cli, ["dc", "send", "c-1", "hello world"])
+
+    assert result.exit_code == 1
+    assert calls["n"] == 0  # never reached the API
+
+
+def test_dc_delete_removes_local_row(tmp_path, monkeypatch):
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "messages.db"))
+
+    with MessageDB() as db:
+        db.insert_batch(
+            [
+                {
+                    "msg_id": "777",
+                    "channel_id": "c-1",
+                    "sender_id": "u-me",
+                    "sender_name": "Me",
+                    "content": "to be deleted",
+                    "timestamp": datetime(2026, 3, 10, 4, 0, tzinfo=timezone.utc),
+                }
+            ]
+        )
+
+    async def fake_delete_message(client, channel_id, message_id):
+        assert (channel_id, message_id) == ("c-1", "777")
+        return None
+
+    monkeypatch.setattr(discord_cmds, "get_client", _fake_get_client)
+    monkeypatch.setattr(discord_cmds, "delete_message", fake_delete_message)
+
+    runner = CliRunner()
+    result = runner.invoke(cli, ["dc", "delete", "c-1", "777", "--yes"])
+
+    assert result.exit_code == 0
+    with MessageDB() as db:
+        assert db.count(channel_id="c-1") == 0
