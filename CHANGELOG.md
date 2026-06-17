@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Preserve attachment CDN URLs in stored message content so images and files stay retrievable from `export`, `search`, and `recent` output.
+
 ## 0.2.3
 
 - Add public-release readiness improvements for documentation, packaging, and CI.
