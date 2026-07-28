@@ -102,7 +102,7 @@ discord timeline --by hour --json
 |------|------|
 | `dc guilds [--json]` | 列出已加入的 guild |
 | `dc channels GUILD [--json]` | 列出 guild 下的文字频道 |
-| `dc history CHANNEL [-n 1000]` | 拉取单个频道历史消息 |
+| `dc history CHANNEL [-n 1000] [--before MESSAGE_ID]` | 拉取单个频道历史消息，可从已知消息边界之前继续 |
 | `dc sync CHANNEL [-n 5000]` | 增量同步单个频道 |
 | `dc sync-all [-n 5000]` | 自动发现并同步可访问的文字频道 |
 | `dc tail CHANNEL [--once]` | 像 `tail -f` 一样轮询新消息 |
@@ -125,12 +125,13 @@ discord timeline --by hour --json
 
 | 命令 | 说明 |
 |------|------|
-| `export CHANNEL [-f text\|json] [-o FILE] [--hours N]` | 导出本地消息 |
+| `export CHANNEL [-f text\|json\|yaml] [-o FILE] [--hours N]` | 流式导出最多 200,000 条本地消息 |
 | `purge CHANNEL [-y]` | 删除某个频道的本地缓存 |
 
 ## 行为说明
 
 - 大多数顶层查询命令读的是本地 SQLite，不是每次都直接查 Discord
+- `export` 在 SQLite 中选择最近 200,000 条匹配记录，并按时间升序流式输出
 - `discord dc sync-all` 现在会从 API 发现 guild/channel，所以空数据库也能直接冷启动
 - channel 名称解析基于本地数据库；如果一个名字命中多个频道，CLI 会报错并要求你改用更具体的名字或 channel ID
 

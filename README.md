@@ -104,7 +104,7 @@ discord timeline --by hour --json
 |---------|-------------|
 | `dc guilds [--json]` | List joined guilds |
 | `dc channels GUILD [--json]` | List text channels in a guild |
-| `dc history CHANNEL [-n 1000]` | Fetch message history for one channel |
+| `dc history CHANNEL [-n 1000] [--before MESSAGE_ID]` | Fetch message history for one channel, optionally before a known boundary |
 | `dc sync CHANNEL [-n 5000]` | Incrementally sync one channel |
 | `dc sync-all [-n 5000]` | Discover and sync accessible text channels |
 | `dc tail CHANNEL [--once]` | Poll and follow new messages like `tail -f` |
@@ -127,12 +127,13 @@ discord timeline --by hour --json
 
 | Command | Description |
 |---------|-------------|
-| `export CHANNEL [-f text\|json] [-o FILE] [--hours N]` | Export stored messages |
+| `export CHANNEL [-f text\|json\|yaml] [-o FILE] [--hours N]` | Stream up to 200,000 stored messages |
 | `purge CHANNEL [-y]` | Delete stored messages for a channel |
 
 ## Behavior Notes
 
 - Most top-level query commands read from local SQLite, not directly from Discord.
+- `export` selects the latest 200,000 matching rows in SQLite and streams them in chronological order.
 - `discord dc sync-all` now bootstraps by discovering guilds and channels through the API, so it works on a fresh database.
 - Channel names are resolved against the local database. If a name matches multiple channels, the CLI will stop and ask you to use a more specific name or a channel ID.
 

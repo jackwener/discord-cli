@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import Any
@@ -195,6 +196,18 @@ class MessageDB:
         limit: int = 500,
     ) -> list[dict]:
         """Get recent messages in chronological order."""
+        return list(self.iter_recent(channel_id=channel_id, hours=hours, limit=limit))
+
+    def iter_recent(
+        self,
+        channel_id: str | None = None,
+        hours: int | None = 24,
+        limit: int = 500,
+    ) -> Iterator[dict]:
+        """Yield the latest messages in chronological order without materializing them."""
+        if limit <= 0:
+            return
+
         if hours is not None:
             cutoff = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
             query = "SELECT * FROM messages WHERE timestamp >= ?"
@@ -205,10 +218,11 @@ class MessageDB:
         if channel_id:
             query += " AND channel_id = ?"
             params.append(channel_id)
-        query += " ORDER BY timestamp DESC LIMIT ?"
+        query += " ORDER BY timestamp DESC, msg_id DESC LIMIT ?"
         params.append(limit)
-        rows = self.conn.execute(query, params).fetchall()
-        return [dict(r) for r in reversed(rows)]
+        query = f"SELECT * FROM ({query}) ORDER BY timestamp ASC, msg_id ASC"
+        for row in self.conn.execute(query, params):
+            yield dict(row)
 
     def get_latest(
         self,

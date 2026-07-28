@@ -32,7 +32,7 @@
 
 ## 5. 实施切片
 
-- [ ] 切片 1：流式导出
+- [x] 切片 1：流式导出
   - 结果：三种格式最多导出 200,000 条，内存不随完整输出字符串增长。
   - 依赖：无。
   - 系统范围：SQLite 查询、export 命令、README。
@@ -42,7 +42,7 @@
   - 验证：`uv run pytest tests/test_db.py tests/test_query_cli.py`，然后运行全量测试和 Ruff。
   - 审查门：无。
 
-- [ ] 切片 2：历史边界续抓
+- [x] 切片 2：历史边界续抓
   - 结果：CLI 能从指定 message ID 之前继续抓取。
   - 依赖：无。
   - 系统范围：history CLI 参数到现有 Discord client 的透传。

@@ -157,10 +157,19 @@ def dc_channels(guild: str, as_json: bool, as_yaml: bool):
 @discord_group.command("history")
 @click.argument("channel")
 @click.option("-n", "--limit", default=1000, help="Max messages to fetch")
+@click.option("--before", help="Fetch messages older than this message ID")
 @click.option("--guild-name", help="Guild name to store with messages")
 @click.option("--channel-name", help="Channel name to store with messages")
 @structured_output_options
-def dc_history(channel: str, limit: int, guild_name: str | None, channel_name: str | None, as_json: bool, as_yaml: bool):
+def dc_history(
+    channel: str,
+    limit: int,
+    before: str | None,
+    guild_name: str | None,
+    channel_name: str | None,
+    as_json: bool,
+    as_yaml: bool,
+):
     """Fetch historical messages from CHANNEL (channel ID)."""
 
     async def _run():
@@ -184,7 +193,12 @@ def dc_history(channel: str, limit: int, guild_name: str | None, channel_name: s
                         f"Fetching messages from {context.get('channel_name') or channel}...",
                         total=None,
                     )
-                    messages = await fetch_messages(client, channel, limit=limit)
+                    messages = await fetch_messages(
+                        client,
+                        channel,
+                        limit=limit,
+                        before=before,
+                    )
                     progress.update(task, description=f"Fetched {len(messages)} messages")
 
                 _annotate_messages(messages, context)

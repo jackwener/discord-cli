@@ -109,6 +109,53 @@ def test_dc_tail_once_prints_snapshot(seeded_db: MessageDB, monkeypatch):
     assert "Watching" not in result.output
 
 
+def test_dc_history_passes_before_boundary(tmp_path, monkeypatch):
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "messages.db"))
+    received = {}
+
+    class FakeResponse:
+        status_code = 200
+
+        @staticmethod
+        def json():
+            return {"id": "c-1", "name": "general", "guild_id": "g-1"}
+
+    class FakeClient:
+        async def get(self, path):
+            if path == "/channels/c-1":
+                return FakeResponse()
+            raise AssertionError(path)
+
+    @asynccontextmanager
+    async def fake_get_client():
+        yield FakeClient()
+
+    async def fake_get_guild_info(client, guild_id):
+        return {"id": guild_id, "name": "Dev"}
+
+    async def fake_fetch_messages(client, channel_id, *, limit, after=None, before=None):
+        received.update(channel_id=channel_id, limit=limit, after=after, before=before)
+        return []
+
+    monkeypatch.setattr(discord_cmds, "get_client", fake_get_client)
+    monkeypatch.setattr(discord_cmds, "get_guild_info", fake_get_guild_info)
+    monkeypatch.setattr(discord_cmds, "fetch_messages", fake_fetch_messages)
+
+    result = CliRunner().invoke(
+        cli,
+        ["dc", "history", "c-1", "--before", "99", "-n", "25", "--json"],
+    )
+
+    assert result.exit_code == 0
+    assert received == {"channel_id": "c-1", "limit": 25, "after": None, "before": "99"}
+
+    received.clear()
+    result = CliRunner().invoke(cli, ["dc", "history", "c-1", "-n", "25", "--json"])
+
+    assert result.exit_code == 0
+    assert received == {"channel_id": "c-1", "limit": 25, "after": None, "before": None}
+
+
 def test_dc_sync_all_discovers_channels_from_api(tmp_path, monkeypatch):
     monkeypatch.setenv("DB_PATH", str(tmp_path / "messages.db"))
 

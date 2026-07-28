@@ -2,11 +2,16 @@ from __future__ import annotations
 
 import json
 
-from click.testing import CliRunner
 import yaml
+from click.testing import CliRunner
 
+from discord_cli.cli import data
 from discord_cli.cli.main import cli
 from discord_cli.db import MessageDB
+
+
+def test_default_export_limit_is_200000():
+    assert data.DEFAULT_EXPORT_LIMIT == 200_000
 
 
 def test_recent_command_shows_latest_messages(seeded_db: MessageDB):
@@ -136,6 +141,106 @@ def test_recent_command_rejects_ambiguous_channel_yaml(tmp_path, monkeypatch):
     payload = yaml.safe_load(result.output)
     assert payload["ok"] is False
     assert payload["error"]["code"] == "channel_resolution_error"
+
+
+def test_export_json_respects_default_limit(seeded_db: MessageDB, tmp_path, monkeypatch):
+    monkeypatch.setattr(data, "DEFAULT_EXPORT_LIMIT", 1, raising=False)
+    output = tmp_path / "messages.json"
+
+    result = CliRunner().invoke(
+        cli,
+        ["export", "c-general", "--format", "json", "--output", str(output)],
+    )
+
+    assert result.exit_code == 0
+    rows = json.loads(output.read_text(encoding="utf-8"))
+    assert [row["msg_id"] for row in rows] == ["101"]
+
+
+def test_export_yaml_respects_default_limit(seeded_db: MessageDB, tmp_path, monkeypatch):
+    monkeypatch.setattr(data, "DEFAULT_EXPORT_LIMIT", 1, raising=False)
+    output = tmp_path / "messages.yaml"
+
+    result = CliRunner().invoke(
+        cli,
+        ["export", "c-general", "--format", "yaml", "--output", str(output)],
+    )
+
+    assert result.exit_code == 0
+    rows = yaml.safe_load(output.read_text(encoding="utf-8"))
+    assert [row["msg_id"] for row in rows] == ["101"]
+
+
+def test_export_text_respects_default_limit(seeded_db: MessageDB, tmp_path, monkeypatch):
+    monkeypatch.setattr(data, "DEFAULT_EXPORT_LIMIT", 1, raising=False)
+    output = tmp_path / "messages.txt"
+
+    result = CliRunner().invoke(
+        cli,
+        ["export", "c-general", "--format", "text", "--output", str(output)],
+    )
+
+    assert result.exit_code == 0
+    content = output.read_text(encoding="utf-8")
+    assert "second message" in content
+    assert "first message" not in content
+
+
+def test_export_json_streams_to_stdout(seeded_db: MessageDB):
+    result = CliRunner().invoke(cli, ["export", "c-general", "--format", "json"])
+
+    assert result.exit_code == 0
+    rows = json.loads(result.stdout)
+    assert [row["msg_id"] for row in rows] == ["100", "101"]
+
+
+def test_export_yaml_streams_to_stdout(seeded_db: MessageDB):
+    result = CliRunner().invoke(cli, ["export", "c-general", "--format", "yaml"])
+
+    assert result.exit_code == 0
+    rows = yaml.safe_load(result.stdout)
+    assert [row["msg_id"] for row in rows] == ["100", "101"]
+
+
+def test_export_text_streams_to_stdout(seeded_db: MessageDB, monkeypatch):
+    monkeypatch.setenv("OUTPUT", "rich")
+
+    result = CliRunner().invoke(cli, ["export", "c-general", "--format", "text"])
+
+    assert result.exit_code == 0
+    assert "first message" in result.stdout
+    assert "second message" in result.stdout
+
+
+def test_export_empty_json_keeps_structured_error(seeded_db: MessageDB):
+    result = CliRunner().invoke(
+        cli,
+        ["export", "c-general", "--format", "json", "--hours", "1"],
+    )
+
+    assert result.exit_code == 1
+    assert json.loads(result.stdout)["error"]["code"] == "no_messages"
+
+
+def test_export_empty_file_is_not_created(seeded_db: MessageDB, tmp_path):
+    output = tmp_path / "messages.json"
+
+    result = CliRunner().invoke(
+        cli,
+        [
+            "export",
+            "c-general",
+            "--format",
+            "json",
+            "--hours",
+            "1",
+            "--output",
+            str(output),
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert not output.exists()
 
 
 def test_status_auto_yaml_when_stdout_is_not_tty(monkeypatch):

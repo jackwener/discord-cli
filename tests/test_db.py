@@ -51,6 +51,42 @@ def test_get_recent_returns_latest_messages_in_chronological_order(seeded_db: Me
     assert [m["msg_id"] for m in messages] == ["101", "102"]
 
 
+def test_iter_recent_yields_latest_messages_in_chronological_order(seeded_db: MessageDB):
+    messages = list(seeded_db.iter_recent(hours=None, limit=2))
+
+    assert [m["msg_id"] for m in messages] == ["101", "102"]
+
+
+def test_iter_recent_consumes_cursor_lazily():
+    class Cursor:
+        def __init__(self):
+            self.rows = iter([{"msg_id": "100"}, {"msg_id": "101"}])
+            self.consumed = 0
+
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            row = next(self.rows)
+            self.consumed += 1
+            return row
+
+    class Connection:
+        def __init__(self):
+            self.cursor = Cursor()
+
+        def execute(self, query, params):
+            return self.cursor
+
+    db = object.__new__(MessageDB)
+    db.conn = Connection()
+    messages = db.iter_recent(hours=None, limit=2)
+
+    assert db.conn.cursor.consumed == 0
+    assert next(messages)["msg_id"] == "100"
+    assert db.conn.cursor.consumed == 1
+
+
 def test_top_senders_groups_by_sender_id_not_name(tmp_path, monkeypatch):
     monkeypatch.setenv("DB_PATH", str(tmp_path / "messages.db"))
 
