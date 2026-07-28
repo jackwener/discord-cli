@@ -16,7 +16,6 @@ from ._channels import resolve_channel_id_or_raise
 from ._output import default_structured_format, error_payload
 
 console = Console(stderr=True)
-DEFAULT_EXPORT_LIMIT = 200_000
 
 
 def _write_messages(stream: TextIO, messages: Iterable[dict], fmt: str) -> int:
@@ -83,7 +82,7 @@ def export(channel: str, fmt: str, output_file: str | None, hours: int | None):
             db.iter_recent(
                 channel_id=channel_id,
                 hours=hours,
-                limit=DEFAULT_EXPORT_LIMIT,
+                limit=None,
             )
         )
         first = next(messages, None)

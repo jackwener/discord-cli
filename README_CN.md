@@ -125,13 +125,13 @@ discord timeline --by hour --json
 
 | 命令 | 说明 |
 |------|------|
-| `export CHANNEL [-f text\|json\|yaml] [-o FILE] [--hours N]` | 流式导出最多 200,000 条本地消息 |
+| `export CHANNEL [-f text\|json\|yaml] [-o FILE] [--hours N]` | 流式导出全部匹配的本地消息 |
 | `purge CHANNEL [-y]` | 删除某个频道的本地缓存 |
 
 ## 行为说明
 
 - 大多数顶层查询命令读的是本地 SQLite，不是每次都直接查 Discord
-- `export` 在 SQLite 中选择最近 200,000 条匹配记录，并按时间升序流式输出
+- `export` 按时间升序流式输出全部匹配的 SQLite 记录，不会把完整结果一次载入内存
 - `discord dc sync-all` 现在会从 API 发现 guild/channel，所以空数据库也能直接冷启动
 - channel 名称解析基于本地数据库；如果一个名字命中多个频道，CLI 会报错并要求你改用更具体的名字或 channel ID
 

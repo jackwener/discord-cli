@@ -127,13 +127,13 @@ discord timeline --by hour --json
 
 | Command | Description |
 |---------|-------------|
-| `export CHANNEL [-f text\|json\|yaml] [-o FILE] [--hours N]` | Stream up to 200,000 stored messages |
+| `export CHANNEL [-f text\|json\|yaml] [-o FILE] [--hours N]` | Stream all matching stored messages |
 | `purge CHANNEL [-y]` | Delete stored messages for a channel |
 
 ## Behavior Notes
 
 - Most top-level query commands read from local SQLite, not directly from Discord.
-- `export` selects the latest 200,000 matching rows in SQLite and streams them in chronological order.
+- `export` streams all matching SQLite rows in chronological order without loading the complete result into memory.
 - `discord dc sync-all` now bootstraps by discovering guilds and channels through the API, so it works on a fresh database.
 - Channel names are resolved against the local database. If a name matches multiple channels, the CLI will stop and ask you to use a more specific name or a channel ID.
 

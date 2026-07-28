@@ -57,6 +57,31 @@ def test_iter_recent_yields_latest_messages_in_chronological_order(seeded_db: Me
     assert [m["msg_id"] for m in messages] == ["101", "102"]
 
 
+def test_iter_recent_without_limit_yields_all_messages(seeded_db: MessageDB):
+    messages = list(seeded_db.iter_recent(hours=None, limit=None))
+
+    assert [m["msg_id"] for m in messages] == ["100", "101", "102"]
+
+
+def test_iter_recent_uses_msg_id_to_break_timestamp_ties(tmp_path, monkeypatch):
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "messages.db"))
+    timestamp = "2026-03-10T01:00:00+00:00"
+
+    with MessageDB() as db:
+        db.insert_batch(
+            [
+                {"msg_id": msg_id, "channel_id": "c-1", "content": msg_id, "timestamp": timestamp}
+                for msg_id in ["3", "1", "2"]
+            ]
+        )
+
+        all_messages = list(db.iter_recent(channel_id="c-1", hours=None, limit=None))
+        limited_messages = list(db.iter_recent(channel_id="c-1", hours=None, limit=2))
+
+    assert [message["msg_id"] for message in all_messages] == ["1", "2", "3"]
+    assert [message["msg_id"] for message in limited_messages] == ["2", "3"]
+
+
 def test_iter_recent_consumes_cursor_lazily():
     class Cursor:
         def __init__(self):

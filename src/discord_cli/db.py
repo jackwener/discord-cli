@@ -202,10 +202,10 @@ class MessageDB:
         self,
         channel_id: str | None = None,
         hours: int | None = 24,
-        limit: int = 500,
+        limit: int | None = 500,
     ) -> Iterator[dict]:
         """Yield the latest messages in chronological order without materializing them."""
-        if limit <= 0:
+        if limit is not None and limit <= 0:
             return
 
         if hours is not None:
@@ -218,9 +218,12 @@ class MessageDB:
         if channel_id:
             query += " AND channel_id = ?"
             params.append(channel_id)
-        query += " ORDER BY timestamp DESC, msg_id DESC LIMIT ?"
-        params.append(limit)
-        query = f"SELECT * FROM ({query}) ORDER BY timestamp ASC, msg_id ASC"
+        if limit is None:
+            query += " ORDER BY timestamp ASC, msg_id ASC"
+        else:
+            query += " ORDER BY timestamp DESC, msg_id DESC LIMIT ?"
+            params.append(limit)
+            query = f"SELECT * FROM ({query}) ORDER BY timestamp ASC, msg_id ASC"
         for row in self.conn.execute(query, params):
             yield dict(row)
 

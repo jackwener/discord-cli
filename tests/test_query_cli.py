@@ -5,13 +5,8 @@ import json
 import yaml
 from click.testing import CliRunner
 
-from discord_cli.cli import data
 from discord_cli.cli.main import cli
 from discord_cli.db import MessageDB
-
-
-def test_default_export_limit_is_200000():
-    assert data.DEFAULT_EXPORT_LIMIT == 200_000
 
 
 def test_recent_command_shows_latest_messages(seeded_db: MessageDB):
@@ -143,8 +138,15 @@ def test_recent_command_rejects_ambiguous_channel_yaml(tmp_path, monkeypatch):
     assert payload["error"]["code"] == "channel_resolution_error"
 
 
-def test_export_json_respects_default_limit(seeded_db: MessageDB, tmp_path, monkeypatch):
-    monkeypatch.setattr(data, "DEFAULT_EXPORT_LIMIT", 1, raising=False)
+def test_export_requests_all_matching_messages(seeded_db: MessageDB, tmp_path, monkeypatch):
+    observed_limits = []
+    iter_recent = MessageDB.iter_recent
+
+    def record_limit(db, *args, **kwargs):
+        observed_limits.append(kwargs.get("limit"))
+        return iter_recent(db, *args, **kwargs)
+
+    monkeypatch.setattr(MessageDB, "iter_recent", record_limit)
     output = tmp_path / "messages.json"
 
     result = CliRunner().invoke(
@@ -154,36 +156,8 @@ def test_export_json_respects_default_limit(seeded_db: MessageDB, tmp_path, monk
 
     assert result.exit_code == 0
     rows = json.loads(output.read_text(encoding="utf-8"))
-    assert [row["msg_id"] for row in rows] == ["101"]
-
-
-def test_export_yaml_respects_default_limit(seeded_db: MessageDB, tmp_path, monkeypatch):
-    monkeypatch.setattr(data, "DEFAULT_EXPORT_LIMIT", 1, raising=False)
-    output = tmp_path / "messages.yaml"
-
-    result = CliRunner().invoke(
-        cli,
-        ["export", "c-general", "--format", "yaml", "--output", str(output)],
-    )
-
-    assert result.exit_code == 0
-    rows = yaml.safe_load(output.read_text(encoding="utf-8"))
-    assert [row["msg_id"] for row in rows] == ["101"]
-
-
-def test_export_text_respects_default_limit(seeded_db: MessageDB, tmp_path, monkeypatch):
-    monkeypatch.setattr(data, "DEFAULT_EXPORT_LIMIT", 1, raising=False)
-    output = tmp_path / "messages.txt"
-
-    result = CliRunner().invoke(
-        cli,
-        ["export", "c-general", "--format", "text", "--output", str(output)],
-    )
-
-    assert result.exit_code == 0
-    content = output.read_text(encoding="utf-8")
-    assert "second message" in content
-    assert "first message" not in content
+    assert [row["msg_id"] for row in rows] == ["100", "101"]
+    assert observed_limits == [None]
 
 
 def test_export_json_streams_to_stdout(seeded_db: MessageDB):
