@@ -130,6 +130,7 @@ async def fetch_messages(
     limit: int = 1000,
     after: str | None = None,
     before: str | None = None,
+    include_text_content: bool = False,
 ) -> list[dict]:
     """Fetch messages from a channel, handling pagination.
 
@@ -157,7 +158,9 @@ async def fetch_messages(
             break
 
         for msg in data:
-            all_messages.append(_parse_message(msg, channel_id))
+            all_messages.append(
+                _parse_message(msg, channel_id, include_text_content=include_text_content)
+            )
 
         remaining -= len(data)
 
@@ -180,7 +183,12 @@ async def fetch_messages(
     return all_messages
 
 
-def _parse_message(msg: dict, channel_id: str) -> dict:
+def _parse_message(
+    msg: dict,
+    channel_id: str,
+    *,
+    include_text_content: bool = False,
+) -> dict:
     """Parse a raw Discord message into our standard format."""
     author = msg.get("author", {})
     ts_str = msg.get("timestamp", "")
@@ -198,15 +206,17 @@ def _parse_message(msg: dict, channel_id: str) -> dict:
         if title := embed.get("title"):
             content_parts.append(f"[embed: {title}]")
 
-    return {
+    parsed = {
         "msg_id": msg["id"],
         "channel_id": channel_id,
         "sender_id": author.get("id"),
         "sender_name": author.get("global_name") or author.get("username") or "Unknown",
         "content": "\n".join(content_parts),
-        "text_content": msg.get("content") or "",
         "timestamp": timestamp,
     }
+    if include_text_content:
+        parsed["text_content"] = msg.get("content") or ""
+    return parsed
 
 
 async def get_guild_info(client: httpx.AsyncClient, guild_id: str) -> dict | None:

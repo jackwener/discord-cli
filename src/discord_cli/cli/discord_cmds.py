@@ -109,7 +109,13 @@ async def _tail_fetch_once(
     store: bool,
 ) -> tuple[list[dict], str | None, int]:
     """Fetch a single incremental batch for tail mode."""
-    messages = await fetch_messages(client, channel_id, limit=fetch_limit, after=after)
+    messages = await fetch_messages(
+        client,
+        channel_id,
+        limit=fetch_limit,
+        after=after,
+        include_text_content=True,
+    )
     if not messages:
         return [], after, 0
 
@@ -293,7 +299,12 @@ def dc_tail(
                 last_id = db.get_last_msg_id(channel)
 
                 if limit > 0:
-                    initial = await fetch_messages(client, channel, limit=limit)
+                    initial = await fetch_messages(
+                        client,
+                        channel,
+                        limit=limit,
+                        include_text_content=True,
+                    )
                     _annotate_messages(initial, context)
                     if store and initial:
                         db.insert_batch(initial)
@@ -302,7 +313,12 @@ def dc_tail(
                     if initial:
                         last_id = initial[-1]["msg_id"]
                 elif last_id is None:
-                    latest = await fetch_messages(client, channel, limit=1)
+                    latest = await fetch_messages(
+                        client,
+                        channel,
+                        limit=1,
+                        include_text_content=True,
+                    )
                     if latest:
                         _annotate_messages(latest, context)
                         if store:

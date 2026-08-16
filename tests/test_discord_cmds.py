@@ -16,10 +16,19 @@ from discord_cli.db import MessageDB
 def test_tail_fetch_once_enriches_and_stores_messages(tmp_path, monkeypatch):
     monkeypatch.setenv("DB_PATH", str(tmp_path / "messages.db"))
 
-    async def fake_fetch_messages(client, channel_id, *, limit, after=None, before=None):
+    async def fake_fetch_messages(
+        client,
+        channel_id,
+        *,
+        limit,
+        after=None,
+        before=None,
+        include_text_content=False,
+    ):
         assert channel_id == "c-1"
         assert after == "100"
         assert limit == 10
+        assert include_text_content is True
         return [
             {
                 "msg_id": "101",
@@ -76,9 +85,18 @@ def test_dc_tail_once_prints_snapshot(seeded_db: MessageDB, monkeypatch):
         assert guild_id == "g-1"
         return {"id": "g-1", "name": "Dev"}
 
-    async def fake_fetch_messages(client, channel_id, *, limit, after=None, before=None):
+    async def fake_fetch_messages(
+        client,
+        channel_id,
+        *,
+        limit,
+        after=None,
+        before=None,
+        include_text_content=False,
+    ):
         assert channel_id == "c-general"
         assert limit == 2
+        assert include_text_content is True
         return [
             {
                 "msg_id": "201",
@@ -199,9 +217,18 @@ def test_dc_tail_jsonl_keeps_baseline_and_diagnostics_off_stdout(tmp_path, monke
 
     calls = 0
 
-    async def fake_fetch_messages(client, channel_id, *, limit, after=None, before=None):
+    async def fake_fetch_messages(
+        client,
+        channel_id,
+        *,
+        limit,
+        after=None,
+        before=None,
+        include_text_content=False,
+    ):
         nonlocal calls
         calls += 1
+        assert include_text_content is True
         if calls == 1:
             assert limit == 1
             assert after is None
