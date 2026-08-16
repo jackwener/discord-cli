@@ -204,6 +204,7 @@ def _parse_message(msg: dict, channel_id: str) -> dict:
         "sender_id": author.get("id"),
         "sender_name": author.get("global_name") or author.get("username") or "Unknown",
         "content": "\n".join(content_parts),
+        "text_content": msg.get("content") or "",
         "timestamp": timestamp,
     }
 

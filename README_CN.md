@@ -28,6 +28,7 @@ discord-cli 通过 Discord HTTP API 访问你本机登录态里的 **user token*
 - 基于 SQLite 的本地消息缓存，支持 history、sync、search、export 和 analytics
 - `discord dc sync-all` 会直接从 API 发现可访问的文字频道，空库也能冷启动
 - 查询命令支持 `--json`，方便脚本和 AI agent 调用
+- `discord dc tail --jsonl` 以每行一个 JSON 对象的形式流式输出完整消息正文
 - `timeline --json` 提供机器可读的活跃度数据
 - 结构化输出协议见 [SCHEMA.md](./SCHEMA.md)
 
@@ -105,7 +106,7 @@ discord timeline --by hour --json
 | `dc history CHANNEL [-n 1000]` | 拉取单个频道历史消息 |
 | `dc sync CHANNEL [-n 5000]` | 增量同步单个频道 |
 | `dc sync-all [-n 5000]` | 自动发现并同步可访问的文字频道 |
-| `dc tail CHANNEL [--once]` | 像 `tail -f` 一样轮询新消息 |
+| `dc tail CHANNEL [--once] [--jsonl]` | 像 `tail -f` 一样轮询新消息 |
 | `dc search GUILD KEYWORD [-c CHANNEL_ID] [--json]` | 使用 Discord 原生搜索 |
 | `dc members GUILD [--max 50] [--json]` | 列出 guild 成员 |
 | `dc info GUILD [--json]` | 查看 guild 详情 |
@@ -127,6 +128,16 @@ discord timeline --by hour --json
 |------|------|
 | `export CHANNEL [-f text\|json] [-o FILE] [--hours N]` | 导出本地消息 |
 | `purge CHANNEL [-y]` | 删除某个频道的本地缓存 |
+
+## JSON Lines 流
+
+其他程序需要消费实时消息时使用 `--jsonl`：
+
+```bash
+discord dc tail <channel_id> -n 0 --jsonl
+```
+
+stdout 的每一行都是带版本的 `message` 对象，包含消息、频道、作者、时间以及可为空的 guild/channel 上下文字段。`content` 是完整 Discord 消息正文，不包含附件或 embed 占位符。Watching、存储、警告和错误诊断仍写入 stderr，因此 stdout 不受 Rich 格式或终端折行影响，可以直接按 JSON Lines 解析。
 
 ## 行为说明
 

@@ -2,6 +2,8 @@
 
 import asyncio
 from contextlib import suppress
+from datetime import datetime
+import json
 
 import click
 from rich.console import Console
@@ -71,6 +73,29 @@ def _format_message(msg: dict, *, include_channel: bool = False) -> str:
     channel_name = msg.get("channel_name") or ""
     prefix = f"[cyan]#{channel_name}[/cyan] | " if include_channel and channel_name else ""
     return f"[dim]{ts}[/dim] {prefix}[bold]{sender}[/bold]: {content}"
+
+
+def _emit_tail_message(msg: dict, *, as_jsonl: bool) -> None:
+    """Emit one tail message in human or JSON Lines format."""
+    if not as_jsonl:
+        console.print(_format_message(msg))
+        return
+
+    timestamp = msg.get("timestamp")
+    payload = {
+        "version": 1,
+        "type": "message",
+        "msg_id": msg.get("msg_id"),
+        "channel_id": msg.get("channel_id"),
+        "sender_id": msg.get("sender_id"),
+        "sender_name": msg.get("sender_name"),
+        "content": msg.get("text_content", msg.get("content") or ""),
+        "timestamp": timestamp.isoformat() if isinstance(timestamp, datetime) else timestamp,
+        "guild_id": msg.get("guild_id"),
+        "guild_name": msg.get("guild_name"),
+        "channel_name": msg.get("channel_name"),
+    }
+    click.echo(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
 
 
 async def _tail_fetch_once(
@@ -246,7 +271,16 @@ def dc_sync(channel: str, limit: int, as_json: bool, as_yaml: bool):
 @click.option("--poll-limit", default=100, type=click.IntRange(1, 100), help="Max new messages fetched per poll")
 @click.option("--store/--no-store", default=True, help="Store tailed messages in local SQLite")
 @click.option("--once", is_flag=True, help="Show initial snapshot and exit")
-def dc_tail(channel: str, limit: int, interval: float, poll_limit: int, store: bool, once: bool):
+@click.option("--jsonl", is_flag=True, help="Emit one JSON object per message on stdout")
+def dc_tail(
+    channel: str,
+    limit: int,
+    interval: float,
+    poll_limit: int,
+    store: bool,
+    once: bool,
+    jsonl: bool,
+):
     """Tail a channel and follow new messages."""
 
     async def _run():
@@ -264,7 +298,7 @@ def dc_tail(channel: str, limit: int, interval: float, poll_limit: int, store: b
                     if store and initial:
                         db.insert_batch(initial)
                     for msg in initial:
-                        console.print(_format_message(msg))
+                        _emit_tail_message(msg, as_jsonl=jsonl)
                     if initial:
                         last_id = initial[-1]["msg_id"]
                 elif last_id is None:
@@ -294,7 +328,7 @@ def dc_tail(channel: str, limit: int, interval: float, poll_limit: int, store: b
                         store=store,
                     )
                     for msg in messages:
-                        console.print(_format_message(msg))
+                        _emit_tail_message(msg, as_jsonl=jsonl)
                     if messages and store:
                         console.print(f"[dim]+{inserted} stored[/dim]")
                     await asyncio.sleep(interval)

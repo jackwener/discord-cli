@@ -30,6 +30,7 @@ discord-cli uses the Discord HTTP API with a **user token** from your local sess
 - Local-first SQLite storage for history, sync, search, export, and analytics
 - `discord dc sync-all` discovers accessible text channels and bootstraps from the API
 - Query commands support `--yaml` and `--json` for scripting and AI agent integration
+- `discord dc tail --jsonl` streams complete message text as one JSON object per line
 - Non-TTY stdout defaults to YAML; override with `OUTPUT=yaml|json|rich|auto`
 - Structured output contract: [SCHEMA.md](./SCHEMA.md)
 
@@ -107,7 +108,7 @@ discord timeline --by hour --json
 | `dc history CHANNEL [-n 1000]` | Fetch message history for one channel |
 | `dc sync CHANNEL [-n 5000]` | Incrementally sync one channel |
 | `dc sync-all [-n 5000]` | Discover and sync accessible text channels |
-| `dc tail CHANNEL [--once]` | Poll and follow new messages like `tail -f` |
+| `dc tail CHANNEL [--once] [--jsonl]` | Poll and follow new messages like `tail -f` |
 | `dc search GUILD KEYWORD [-c CHANNEL_ID] [--json]` | Use Discord native search |
 | `dc members GUILD [--max 50] [--json]` | List guild members |
 | `dc info GUILD [--json]` | Show guild info |
@@ -129,6 +130,16 @@ discord timeline --by hour --json
 |---------|-------------|
 | `export CHANNEL [-f text\|json] [-o FILE] [--hours N]` | Export stored messages |
 | `purge CHANNEL [-y]` | Delete stored messages for a channel |
+
+## Streaming JSON Lines
+
+Use `--jsonl` when another program consumes a live tail:
+
+```bash
+discord dc tail <channel_id> -n 0 --jsonl
+```
+
+Each stdout line is a versioned `message` object containing message, channel, sender, timestamp, and nullable guild/channel context fields. `content` is the complete Discord message text and excludes attachment/embed placeholders. Watching, storage, warning, and error diagnostics remain on stderr, so stdout can be parsed as JSON Lines without Rich formatting or terminal wrapping.
 
 ## Behavior Notes
 
