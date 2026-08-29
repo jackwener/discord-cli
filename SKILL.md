@@ -66,13 +66,15 @@ discord dc members <GUILD>   # List members
 ```
 
 ### Fetching Messages
-
+ 
 ```bash
 discord dc history <CHANNEL_ID> -n 1000   # Fetch history
 discord dc sync <CHANNEL_ID>              # Incremental sync
 discord dc sync-all                       # Sync all known channels
 discord dc tail <CHANNEL_ID> -n 20        # Follow new messages live
 discord dc search <GUILD> "keyword"       # Native Discord search
+discord dc threads <GUILD>                # List active threads in a server or forum
+discord dc sweep <GUILD> "kw1" "kw2"      # Sweep forum channels to discover threads
 ```
 
 ### Querying Stored Messages

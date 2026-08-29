@@ -8,15 +8,20 @@ from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.table import Table
 
+from typing import Any
+
 from ..client import (
+    FORUM_CHANNEL_TYPES,
     fetch_messages,
     get_client,
     get_guild_info,
+    list_active_threads,
     list_channels,
     list_guilds,
     list_members,
     resolve_guild_id,
     search_guild_messages,
+    sweep_forum_threads,
 )
 from ..db import MessageDB
 from ._output import emit_error, emit_structured, structured_output_options
@@ -30,11 +35,12 @@ def discord_group():
     pass
 
 
-async def _fetch_channel_context(client, channel_id: str) -> dict[str, str | None]:
+async def _fetch_channel_context(client, channel_id: str) -> dict[str, Any]:
     """Resolve channel and guild names for a channel."""
     channel_name = None
     guild_name = None
     guild_id = None
+    channel_type = None
 
     with suppress(Exception):
         response = await client.get(f"/channels/{channel_id}")
@@ -42,6 +48,7 @@ async def _fetch_channel_context(client, channel_id: str) -> dict[str, str | Non
             data = response.json()
             channel_name = data.get("name")
             guild_id = data.get("guild_id")
+            channel_type = data.get("type")
             if guild_id:
                 guild = await get_guild_info(client, guild_id)
                 if guild:
@@ -51,6 +58,8 @@ async def _fetch_channel_context(client, channel_id: str) -> dict[str, str | Non
         "channel_name": channel_name,
         "guild_name": guild_name,
         "guild_id": guild_id,
+        "channel_type": channel_type,
+        "is_forum": channel_type in FORUM_CHANNEL_TYPES,
     }
 
 
@@ -148,7 +157,9 @@ def dc_channels(guild: str, as_json: bool, as_yaml: bool):
     table.add_column("Topic", max_width=50)
 
     for ch in channels:
-        table.add_row(ch["id"], f"#{ch['name']}", (ch.get("topic") or "")[:50])
+        is_forum = ch.get("type") in FORUM_CHANNEL_TYPES
+        name_display = f"#{ch['name']}" + (" [dim](forum)[/dim]" if is_forum else "")
+        table.add_row(ch["id"], name_display, (ch.get("topic") or "")[:50])
 
     console.print(table)
     console.print(f"\nTotal: {len(channels)} text channels")
@@ -190,13 +201,19 @@ def dc_history(channel: str, limit: int, guild_name: str | None, channel_name: s
                 _annotate_messages(messages, context)
 
                 inserted = db.insert_batch(messages)
-                return len(messages), inserted
+                return len(messages), inserted, bool(context.get("is_forum"))
 
-    total, inserted = asyncio.run(_run())
+    total, inserted, is_forum = asyncio.run(_run())
     payload = {"fetched": total, "stored": inserted}
     if emit_structured(payload, as_json=as_json, as_yaml=as_yaml):
         return
     console.print(f"\n[green]✓[/green] Fetched {total} messages, stored {inserted} new")
+    if total == 0 and is_forum:
+        console.print(
+            "[yellow]Note:[/yellow] This channel is a Forum (type 15). "
+            "Posts are stored in threads rather than linear messages. "
+            "Use 'discord dc threads' or 'discord dc sweep' to discover threads."
+        )
 
 
 @discord_group.command("sync")
@@ -230,13 +247,19 @@ def dc_sync(channel: str, limit: int, as_json: bool, as_yaml: bool):
                 _annotate_messages(messages, context)
 
                 inserted = db.insert_batch(messages)
-                return len(messages), inserted
+                return len(messages), inserted, bool(context.get("is_forum"))
 
-    total, inserted = asyncio.run(_run())
+    total, inserted, is_forum = asyncio.run(_run())
     payload = {"fetched": total, "stored": inserted}
     if emit_structured(payload, as_json=as_json, as_yaml=as_yaml):
         return
     console.print(f"\n[green]✓[/green] Synced {total} messages, stored {inserted} new")
+    if total == 0 and is_forum:
+        console.print(
+            "[yellow]Note:[/yellow] This channel is a Forum (type 15). "
+            "Posts are stored in threads rather than linear messages. "
+            "Use 'discord dc threads' or 'discord dc sweep' to discover threads."
+        )
 
 
 @discord_group.command("tail")
@@ -481,3 +504,110 @@ def dc_info(guild: str, as_json: bool, as_yaml: bool):
         table.add_row(k, str(v) if v is not None else "—")
 
     console.print(table)
+
+
+@discord_group.command("threads")
+@click.argument("guild")
+@click.option("-c", "--channel", help="Filter threads by parent channel ID")
+@structured_output_options
+def dc_threads(guild: str, channel: str | None, as_json: bool, as_yaml: bool):
+    """List active threads in a GUILD (server ID or name)."""
+
+    async def _run():
+        async with get_client() as client:
+            guild_id = await resolve_guild_id(client, guild)
+            if not guild_id:
+                if emit_error("guild_not_found", f"Guild '{guild}' not found.", as_json=as_json, as_yaml=as_yaml):
+                    raise SystemExit(1) from None
+                console.print(f"[red]Guild '{guild}' not found.[/red]")
+                return []
+            return await list_active_threads(client, guild_id, channel_id=channel)
+
+    threads = asyncio.run(_run())
+
+    if emit_structured(threads, as_json=as_json, as_yaml=as_yaml):
+        return
+
+    if not threads:
+        console.print("[yellow]No active threads found.[/yellow]")
+        return
+
+    table = Table(title=f"Active Threads ({len(threads)})")
+    table.add_column("ID", style="dim")
+    table.add_column("Name", style="bold")
+    table.add_column("Parent ID", style="cyan")
+    table.add_column("Messages", justify="right")
+    table.add_column("Created", style="dim")
+
+    for t in threads:
+        created = str(t.get("create_timestamp") or "")[:19] or "—"
+        table.add_row(
+            t["id"],
+            t["name"],
+            t.get("parent_id") or "—",
+            str(t.get("message_count", 0)),
+            created,
+        )
+
+    console.print(table)
+    console.print(f"\nTotal: {len(threads)} active threads")
+
+
+@discord_group.command("sweep")
+@click.argument("guild")
+@click.argument("queries", nargs=-1, required=True)
+@click.option("-n", "--limit", default=25, help="Max hits per query")
+@click.option("--threads", default=0, help="Read the N newest threads in full")
+@click.option("--include-text", is_flag=True, help="Include message bodies in sample output")
+@structured_output_options
+def dc_sweep(
+    guild: str,
+    queries: tuple[str, ...],
+    limit: int,
+    threads: int,
+    include_text: bool,
+    as_json: bool,
+    as_yaml: bool,
+):
+    """Sweep forum channels in a GUILD by KEYWORDS to discover threads."""
+
+    async def _run():
+        async with get_client() as client:
+            guild_id = await resolve_guild_id(client, guild)
+            if not guild_id:
+                if emit_error("guild_not_found", f"Guild '{guild}' not found.", as_json=as_json, as_yaml=as_yaml):
+                    raise SystemExit(1) from None
+                console.print(f"[red]Guild '{guild}' not found.[/red]")
+                return None
+            return await sweep_forum_threads(
+                client,
+                guild_id,
+                list(queries),
+                limit=limit,
+                read_threads=threads,
+                include_text=include_text,
+            )
+
+    report = asyncio.run(_run())
+    if not report:
+        return
+
+    if emit_structured(report, as_json=as_json, as_yaml=as_yaml):
+        return
+
+    console.print(f"\n[bold]Forum Sweep Report for Guild {guild}[/bold]")
+    console.print(
+        f"Total Channels: {report.get('channel_count', 0)} | Forum Channels: {len(report.get('forum_channels', []))}"
+    )
+    console.print(f"[green]Threads Discovered: {report.get('threads_discovered', 0)}[/green]")
+    for q, qinfo in report.get("queries", {}).items():
+        console.print(
+            f"  • Query '{q}': {qinfo.get('hits', 0)} hits ({qinfo.get('in_thread', 0)} in forum threads)"
+        )
+    if report.get("threads"):
+        console.print("\n[bold]Discovered Threads:[/bold]")
+        for t in report["threads"][:10]:
+            newest = str(t.get("newest") or "unknown")[:19]
+            console.print(f"  - Thread ID: [cyan]{t['thread_id']}[/cyan] (Hits: {t['hits']}, Newest: {newest})")
+    console.print(f"\n[dim]{report.get('note', '')}[/dim]")
+
