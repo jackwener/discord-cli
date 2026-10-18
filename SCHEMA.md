@@ -25,5 +25,7 @@ error:
 - `--yaml` and `--json` both use this envelope
 - non-TTY stdout defaults to YAML
 - query commands return arrays or dicts under `data`
+- `dc threads` returns an array of active thread objects under `data`
+- `dc sweep` returns a structured forum sweep discovery report dictionary under `data`
 - `status` returns `data.authenticated` plus `data.user`
 - `whoami` returns `data.user`

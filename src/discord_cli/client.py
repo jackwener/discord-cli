@@ -294,3 +294,148 @@ async def list_members(
         }
         for m in data
     ]
+
+
+FORUM_CHANNEL_TYPE = 15
+MEDIA_CHANNEL_TYPE = 16
+FORUM_CHANNEL_TYPES = {FORUM_CHANNEL_TYPE, MEDIA_CHANNEL_TYPE}
+
+
+async def list_active_threads(
+    client: httpx.AsyncClient,
+    guild_id: str,
+    *,
+    channel_id: str | None = None,
+) -> list[dict]:
+    """List active threads in a guild, optionally filtered by parent channel ID."""
+    data = await _get(client, f"/guilds/{guild_id}/threads/active")
+    raw_threads = data.get("threads", []) if isinstance(data, dict) else (data or [])
+    results: list[dict] = []
+    for t in raw_threads:
+        parent_id = str(t.get("parent_id") or "")
+        if channel_id and parent_id != channel_id:
+            continue
+        metadata = t.get("thread_metadata", {})
+        results.append(
+            {
+                "id": str(t["id"]),
+                "name": t.get("name", ""),
+                "parent_id": parent_id,
+                "guild_id": str(t.get("guild_id") or guild_id),
+                "type": t.get("type", 11),
+                "message_count": t.get("message_count", 0),
+                "member_count": t.get("member_count", 0),
+                "archived": metadata.get("archived", False),
+                "create_timestamp": metadata.get("create_timestamp"),
+                "archive_timestamp": metadata.get("archive_timestamp"),
+            }
+        )
+    return sorted(results, key=lambda x: str(x.get("create_timestamp") or x["id"]), reverse=True)
+
+
+def classify_channels(channels: list[dict]) -> dict[str, Any]:
+    """Split a guild's channel list into forums and the known-id map.
+
+    A forum's own id is in the known set; only thread ids are absent.
+    """
+    known: dict[str, str] = {}
+    forums: list[dict] = []
+    for row in channels:
+        cid = str(row.get("id") or "")
+        if not cid:
+            continue
+        name = str(row.get("name") or "")
+        known[cid] = name
+        if row.get("type") in FORUM_CHANNEL_TYPES:
+            forums.append({"id": cid, "name": name, "type": row.get("type")})
+    return {"known": known, "forums": forums}
+
+
+def partition_search_hits(hits: list[dict], known_channels: dict[str, str]) -> dict[str, list[dict]]:
+    """Separate search hits that came from threads from ordinary channel hits."""
+    in_channel: list[dict] = []
+    in_thread: list[dict] = []
+    for hit in hits:
+        cid = str(hit.get("channel_id") or "")
+        if cid in known_channels:
+            in_channel.append(hit)
+        else:
+            in_thread.append(hit)
+    return {"in_channel": in_channel, "in_thread": in_thread}
+
+
+async def sweep_forum_threads(
+    client: httpx.AsyncClient,
+    guild_id: str,
+    queries: list[str],
+    *,
+    limit: int = 25,
+    read_threads: int = 0,
+    include_text: bool = False,
+) -> dict[str, Any]:
+    """Discover forum-thread content in a guild via search and thread partitioning."""
+    channels = await list_channels(client, guild_id)
+    classified = classify_channels(channels)
+    known = classified["known"]
+    report: dict[str, Any] = {
+        "guild_id": guild_id,
+        "channel_count": len(known),
+        "forum_channels": classified["forums"],
+        "queries": {},
+    }
+
+    threads: dict[str, dict[str, Any]] = {}
+    for query in queries:
+        hits = await search_guild_messages(client, guild_id, query, limit=limit)
+        parts = partition_search_hits(hits, known)
+        for hit in parts["in_thread"]:
+            cid = str(hit.get("channel_id") or "")
+            slot = threads.setdefault(cid, {"hits": 0, "newest": None})
+            slot["hits"] += 1
+            ts = hit.get("timestamp")
+            if ts and (slot["newest"] is None or str(ts) > str(slot["newest"])):
+                slot["newest"] = str(ts)
+
+        samples = []
+        for h in parts["in_thread"][:5]:
+            sample: dict[str, Any] = {
+                "channel_id": str(h.get("channel_id") or ""),
+                "timestamp": str(h.get("timestamp") or ""),
+            }
+            if include_text:
+                sample["sender"] = h.get("sender_name")
+                sample["content"] = (h.get("content") or "")[:1000]
+            samples.append(sample)
+
+        report["queries"][query] = {
+            "hits": len(hits),
+            "in_thread": len(parts["in_thread"]),
+            "samples": samples,
+        }
+
+    report["threads_discovered"] = len(threads)
+    report["threads"] = [
+        {"thread_id": cid, **meta}
+        for cid, meta in sorted(
+            threads.items(), key=lambda kv: str(kv[1]["newest"] or ""), reverse=True
+        )
+    ]
+
+    if read_threads > 0:
+        reads = []
+        for entry in report["threads"][:read_threads]:
+            tid = entry["thread_id"]
+            try:
+                msgs = await fetch_messages(client, tid, limit=limit)
+                reads.append({"thread_id": tid, "result": {"fetched": len(msgs)}})
+            except Exception as e:
+                reads.append({"thread_id": tid, "result": {"error": str(e)}})
+        report["thread_reads"] = reads
+
+    reached_count = len(report["threads"])
+    report["note"] = (
+        f"Forum channels hold no linear messages; {reached_count} thread(s) discovered via search. "
+        "Forums with no hits are unsearched by these keywords, NOT inactive."
+    )
+    return report
+
