@@ -91,9 +91,12 @@ def find_tokens() -> list[dict]:
 
 
 def save_token_to_env(token: str, env_path: Path | None = None) -> Path:
-    """Save token to .env file."""
+    """Save token to a .env file, by default ~/.config/discord-cli/.env (mode 600)."""
     if env_path is None:
-        env_path = Path.cwd() / ".env"
+        from .config import get_config_env_path
+
+        env_path = get_config_env_path()
+    env_path.parent.mkdir(parents=True, exist_ok=True)
 
     lines = []
     token_found = False
@@ -109,5 +112,10 @@ def save_token_to_env(token: str, env_path: Path | None = None) -> Path:
     if not token_found:
         lines.append(f"DISCORD_TOKEN={token}")
 
-    env_path.write_text("\n".join(lines) + "\n")
+    # Create with 600 up front so the token is never world-readable, even briefly.
+    fd = os.open(env_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    if os.name != "nt":
+        os.chmod(env_path, 0o600)
     return env_path

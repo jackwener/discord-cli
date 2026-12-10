@@ -1,4 +1,12 @@
-"""Configuration management - loads from .env or environment variables."""
+"""Configuration management.
+
+Values are read from environment variables. Missing ones are filled from .env files,
+highest priority first:
+
+1. ``./.env`` in the current working directory
+2. ``.env`` in the source checkout (development only)
+3. ``$XDG_CONFIG_HOME/discord-cli/.env`` (default ``~/.config/discord-cli/.env``)
+"""
 
 from __future__ import annotations
 
@@ -9,14 +17,30 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+APP_NAME = "discord-cli"
+
+
+def get_config_dir() -> Path:
+    """Return the user config directory (not created)."""
+    raw = os.environ.get("XDG_CONFIG_HOME", "")
+    base = Path(raw).expanduser() if raw else Path.home() / ".config"
+    return base / APP_NAME
+
+
+def get_config_env_path() -> Path:
+    """Return the user-level .env path, e.g. ~/.config/discord-cli/.env."""
+    return get_config_dir() / ".env"
 
 
 def _load_env() -> None:
-    """Load .env from cwd first, then fall back to the source checkout."""
-    for candidate in (Path.cwd() / ".env", _PROJECT_ROOT / ".env"):
-        if candidate.is_file():
-            load_dotenv(candidate)
-            return
+    """Fill unset variables from .env files; earlier files and real env vars win."""
+    seen: set[Path] = set()
+    for candidate in (Path.cwd() / ".env", _PROJECT_ROOT / ".env", get_config_env_path()):
+        resolved = candidate.resolve()
+        if resolved in seen or not candidate.is_file():
+            continue
+        seen.add(resolved)
+        load_dotenv(candidate, override=False)
 
 
 def _default_data_home() -> Path:
@@ -44,8 +68,6 @@ def _resolve_env_path(raw: str) -> Path:
 
 
 _load_env()
-
-APP_NAME = "discord-cli"
 API_BASE = "https://discord.com/api/v10"
 
 CHROME_UA = (
@@ -62,8 +84,8 @@ def get_token() -> str:
         from .exceptions import NotAuthenticatedError
 
         raise NotAuthenticatedError(
-            "DISCORD_TOKEN not set. Get it from browser DevTools → "
-            "Network tab → any Discord request → Authorization header."
+            "DISCORD_TOKEN not set. Run `discord auth --save` to save it to "
+            f"{get_config_env_path()}, or set it in the environment / ./.env."
         )
     return val
 

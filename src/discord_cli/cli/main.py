@@ -1,6 +1,7 @@
 """discord-cli — CLI entry point."""
 
 import logging
+from pathlib import Path
 
 import click
 from rich.console import Console
@@ -39,8 +40,15 @@ def cli(verbose: bool):
 
 
 @cli.command("auth")
-@click.option("--save", is_flag=True, help="Save found token to .env automatically")
-def auth(save: bool):
+@click.option(
+    "--save", is_flag=True, help="Save found token to ~/.config/discord-cli/.env"
+)
+@click.option(
+    "--env-file",
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="With --save: write to this .env file instead (e.g. ./.env).",
+)
+def auth(save: bool, env_file: Path | None):
     """Extract Discord token from local browser/Discord client."""
     import httpx
 
@@ -100,11 +108,11 @@ def auth(save: bool):
     )
 
     if save:
-        env_path = save_token_to_env(valid_token)
+        env_path = save_token_to_env(valid_token, env_file)
         console.print(f"[green]✓[/green] Saved to {env_path}")
     else:
         console.print(
-            "\n[dim]Run with --save to auto-save to .env[/dim]"
+            "\n[dim]Run with --save to save it to ~/.config/discord-cli/.env[/dim]"
         )
 
 
