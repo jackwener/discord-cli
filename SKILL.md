@@ -40,7 +40,10 @@ uv tool upgrade kabi-discord-cli
 # Or: pipx upgrade kabi-discord-cli
 ```
 
-- Token configured via `discord auth --save`
+- Token configured via `discord auth --save` (writes `~/.config/discord-cli/.env`, mode 600)
+
+Token lookup order (first hit wins): `DISCORD_TOKEN` env var → `./.env` → `~/.config/discord-cli/.env`
+(`$XDG_CONFIG_HOME/discord-cli/.env` if set). `DATA_DIR` / `DB_PATH` are read the same way.
 
 
 ## Commands
