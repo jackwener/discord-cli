@@ -10,6 +10,7 @@ from .data import data_group
 from .discord_cmds import discord_group
 from ._output import emit_structured, error_payload, structured_output_options, success_payload
 from .query import query_group
+from ..skill import SKILL_HINT, SKILL_USAGE, run_skill
 
 console = Console(stderr=True)
 
@@ -29,11 +30,40 @@ def _discord_user_payload(user: dict) -> dict[str, object]:
     }
 
 
-@click.group()
+class _RootGroup(click.Group):
+    """Root group that handles `discord --skill ...` before normal parsing.
+
+    `--skill` is not a registered option, so `discord <cmd> --skill` is still rejected
+    instead of being silently accepted and ignored.
+    """
+
+    def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
+        if args and args[0] == "--skill":
+            out = click.get_binary_stream("stdout")
+            out.write(run_skill(args[1:]))
+            out.flush()
+            ctx.exit(0)
+        return super().parse_args(ctx, args)
+
+    def format_options(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
+        records = [rv for p in self.get_params(ctx) if (rv := p.get_help_record(ctx))]
+        records.insert(-1, ("--skill", "Print the agent skill (SKILL.md) and exit."))
+        with formatter.section("Options"):
+            formatter.write_dl(records)
+        self.format_commands(ctx, formatter)
+
+
+@click.group(
+    cls=_RootGroup,
+    help=(
+        "discord — CLI for fetching Discord chat history and searching messages."
+        f"\n\n{SKILL_HINT}"
+    ),
+    epilog=SKILL_USAGE,
+)
 @click.version_option(package_name="kabi-discord-cli")
 @click.option("-v", "--verbose", is_flag=True, help="Enable debug logging.")
 def cli(verbose: bool):
-    """discord — CLI for fetching Discord chat history and searching messages."""
     level = logging.DEBUG if verbose else logging.WARNING
     logging.basicConfig(level=level, format="%(name)s: %(message)s")
 

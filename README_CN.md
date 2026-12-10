@@ -29,7 +29,7 @@ discord-cli 通过 Discord HTTP API 访问你本机登录态里的 **user token*
 - `discord dc sync-all` 会直接从 API 发现可访问的文字频道，空库也能冷启动
 - 查询命令支持 `--json`，方便脚本和 AI agent 调用
 - `timeline --json` 提供机器可读的活跃度数据
-- 结构化输出协议见 [SCHEMA.md](./SCHEMA.md)
+- 结构化输出协议见 [skills/discord-cli/references/schema.md](./skills/discord-cli/references/schema.md)
 
 > **AI Agent 提示：** 需要结构化输出时始终使用 `--json`，不要解析默认的富文本显示。用 `-n` 控制返回数量。
 - 更安全的 channel 解析：遇到重名或模糊匹配会直接报错，而不是误操作
@@ -134,7 +134,13 @@ discord timeline --by hour --json
 - `discord dc sync-all` 现在会从 API 发现 guild/channel，所以空数据库也能直接冷启动
 - channel 名称解析基于本地数据库；如果一个名字命中多个频道，CLI 会报错并要求你改用更具体的名字或 channel ID
 
-仓库里还附带了给 agent 使用的 [SKILL.md](./SKILL.md)。
+CLI 内置了给 agent 使用的 skill（源文件在 [skills/discord-cli](./skills/discord-cli/SKILL.md)）：
+
+```bash
+discord --skill                                    # 输出 SKILL.md
+discord --skill show references/schema.md          # 输出 skill 里的其他文件
+discord --skill export | tar xf - -C ~/.claude/skills   # 安装到 agent 的 skills 目录
+```
 
 ## 开发
 

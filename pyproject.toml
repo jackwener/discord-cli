@@ -44,13 +44,16 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/discord_cli"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"skills/discord-cli" = "discord_cli/_skill"
+
 [tool.hatch.build.targets.sdist]
 include = [
     "src/discord_cli",
     "tests",
     "README.md",
     "README_CN.md",
-    "SKILL.md",
+    "skills",
     ".env.example",
     "LICENSE",
     "CHANGELOG.md",
