@@ -157,5 +157,71 @@ def test_dc_sync_all_discovers_channels_from_api(tmp_path, monkeypatch):
         stored = db.get_latest(channel_id="c-1", limit=10)
 
     assert [msg["msg_id"] for msg in stored] == ["101"]
+    assert stored[0]["guild_id"] == "g-1"
     assert stored[0]["guild_name"] == "Dev"
     assert stored[0]["channel_name"] == "general"
+
+
+def test_dc_sync_all_skips_unchanged_and_handles_same_channel_names(tmp_path, monkeypatch):
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "messages.db"))
+
+    with MessageDB() as db:
+        db.insert_batch(
+            [
+                {
+                    "msg_id": "500",
+                    "channel_id": "c-1",
+                    "channel_name": "general",
+                    "guild_id": "g-1",
+                    "guild_name": "Alpha",
+                    "content": "latest",
+                    "timestamp": datetime(2026, 3, 10, 5, 0, tzinfo=timezone.utc),
+                }
+            ]
+        )
+
+    @asynccontextmanager
+    async def fake_get_client():
+        yield object()
+
+    async def fake_list_guilds(client):
+        return [
+            {"id": "g-1", "name": "Alpha", "owner": False},
+            {"id": "g-2", "name": "Beta", "owner": False},
+        ]
+
+    async def fake_list_channels(client, guild_id):
+        if guild_id == "g-1":
+            return [{"id": "c-1", "name": "general", "type": 0, "last_message_id": "500"}]
+        return [{"id": "c-2", "name": "general", "type": 0, "last_message_id": "900"}]
+
+    fetched: list[str] = []
+
+    async def fake_fetch_messages(client, channel_id, *, limit, after=None, before=None):
+        fetched.append(channel_id)
+        return [
+            {
+                "msg_id": "900",
+                "channel_id": channel_id,
+                "sender_id": "u-2",
+                "sender_name": "Bob",
+                "content": "beta msg",
+                "timestamp": datetime(2026, 3, 10, 6, 0, tzinfo=timezone.utc),
+            }
+        ]
+
+    monkeypatch.setattr(discord_cmds, "get_client", fake_get_client)
+    monkeypatch.setattr(discord_cmds, "list_guilds", fake_list_guilds)
+    monkeypatch.setattr(discord_cmds, "list_channels", fake_list_channels)
+    monkeypatch.setattr(discord_cmds, "fetch_messages", fake_fetch_messages)
+
+    runner = CliRunner()
+    result = runner.invoke(cli, ["dc", "sync-all", "-n", "50"])
+    assert result.exit_code == 0
+    assert fetched == ["c-2"]
+    assert "unchanged" in result.output
+
+    with MessageDB() as db:
+        row = db.get_latest(channel_id="c-2", limit=1)[0]
+        assert row["guild_id"] == "g-2"
+        assert row["guild_name"] == "Beta"
