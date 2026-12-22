@@ -6,6 +6,7 @@ import asyncio
 import random
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, AsyncGenerator
 
 import httpx
@@ -121,6 +122,38 @@ async def list_channels(client: httpx.AsyncClient, guild_id: str) -> list[dict]:
                 }
             )
     return sorted(results, key=lambda x: x["position"])
+
+
+async def download_attachment(
+    client: httpx.AsyncClient,
+    channel_id: str,
+    msg_id: str,
+    *,
+    output_path: str | Path | None = None,
+    index: int = 0,
+) -> Path | None:
+    """Download an attachment from a Discord message."""
+    msg = await _get(client, f"/channels/{channel_id}/messages/{msg_id}")
+    attachments = msg.get("attachments") or []
+    if index >= len(attachments):
+        return None
+    url = attachments[index].get("url")
+    default_name = attachments[index].get("filename") or f"{msg_id}_{index}"
+    if not url:
+        return None
+
+    target = Path(output_path) if output_path is not None else Path(default_name)
+    if target.exists() and target.is_dir():
+        target = target / default_name
+
+    async with httpx.AsyncClient(timeout=60.0, follow_redirects=True) as dl:
+        async with dl.stream("GET", url) as resp:
+            resp.raise_for_status()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with open(target, "wb") as f:
+                async for chunk in resp.aiter_bytes():
+                    f.write(chunk)
+    return target
 
 
 async def fetch_messages(
