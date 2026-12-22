@@ -188,15 +188,56 @@ def _parse_message(msg: dict, channel_id: str) -> dict:
     if timestamp.tzinfo is None:
         timestamp = timestamp.replace(tzinfo=timezone.utc)
 
-    # Build content: message text + any attachment URLs
+    # Build content: message text + attachments + stickers + embeds
     content_parts = []
     if msg.get("content"):
         content_parts.append(msg["content"])
+    attachments_meta = []
     for att in msg.get("attachments", []):
-        content_parts.append(f"[attachment: {att.get('filename', 'file')}]")
+        filename = att.get("filename", "file")
+        content_parts.append(f"[attachment: {filename}]")
+        attachments_meta.append(
+            {
+                "id": att.get("id"),
+                "filename": filename,
+                "content_type": att.get("content_type"),
+                "size": att.get("size"),
+                "url": att.get("url"),
+            }
+        )
+    stickers_meta = []
+    for sticker in msg.get("sticker_items", []):
+        s_name = sticker.get("name", "sticker")
+        content_parts.append(f"[sticker: {s_name}]")
+        stickers_meta.append(
+            {
+                "id": sticker.get("id"),
+                "name": s_name,
+                "format_type": sticker.get("format_type"),
+            }
+        )
+    embeds_meta = []
     for embed in msg.get("embeds", []):
         if title := embed.get("title"):
             content_parts.append(f"[embed: {title}]")
+        embeds_meta.append(
+            {
+                "title": embed.get("title"),
+                "type": embed.get("type"),
+                "url": embed.get("url"),
+            }
+        )
+
+    msg_ref = msg.get("message_reference") or {}
+    reply_to_msg_id = msg_ref.get("message_id")
+
+    raw_meta: dict[str, Any] = {}
+    if attachments_meta:
+        raw_meta["attachments"] = attachments_meta
+    if stickers_meta:
+        raw_meta["stickers"] = stickers_meta
+    if embeds_meta:
+        raw_meta["embeds"] = embeds_meta
 
     return {
         "msg_id": msg["id"],
@@ -205,6 +246,8 @@ def _parse_message(msg: dict, channel_id: str) -> dict:
         "sender_name": author.get("global_name") or author.get("username") or "Unknown",
         "content": "\n".join(content_parts),
         "timestamp": timestamp,
+        "reply_to_msg_id": reply_to_msg_id,
+        "raw_json": raw_meta or None,
     }
 
 
