@@ -159,3 +159,33 @@ def test_dc_sync_all_discovers_channels_from_api(tmp_path, monkeypatch):
     assert [msg["msg_id"] for msg in stored] == ["101"]
     assert stored[0]["guild_name"] == "Dev"
     assert stored[0]["channel_name"] == "general"
+
+
+def test_parse_message_extracts_sticker_reply_and_raw_json():
+    from discord_cli.client import _parse_message
+
+    parsed = _parse_message(
+        {
+            "id": "1002",
+            "author": {"id": "u-1", "global_name": "Alice"},
+            "timestamp": "2026-03-10T01:00:00+00:00",
+            "content": "hello",
+            "message_reference": {"message_id": "1001"},
+            "sticker_items": [{"id": "s-1", "name": "wave", "format_type": 1}],
+            "attachments": [
+                {
+                    "id": "a-1",
+                    "filename": "pic.png",
+                    "content_type": "image/png",
+                    "size": 123,
+                    "url": "https://cdn.example/pic.png",
+                }
+            ],
+        },
+        "c-1",
+    )
+    assert "[attachment: pic.png]" in parsed["content"]
+    assert "[sticker: wave]" in parsed["content"]
+    assert parsed["reply_to_msg_id"] == "1001"
+    assert parsed["raw_json"]["attachments"][0]["url"] == "https://cdn.example/pic.png"
+    assert parsed["raw_json"]["stickers"][0]["name"] == "wave"
