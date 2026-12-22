@@ -118,6 +118,7 @@ async def list_channels(client: httpx.AsyncClient, guild_id: str) -> list[dict]:
                     "position": ch.get("position", 0),
                     "parent_id": ch.get("parent_id"),
                     "topic": ch.get("topic"),
+                    "last_message_id": ch.get("last_message_id"),
                 }
             )
     return sorted(results, key=lambda x: x["position"])
@@ -175,8 +176,10 @@ async def fetch_messages(
         # Small delay with jitter to be nice
         await asyncio.sleep(random.uniform(0.3, 1.0))
 
-    # Sort by timestamp ascending
-    all_messages.sort(key=lambda m: m["msg_id"])
+    # Sort numerically by Discord snowflake ID (avoid lexicographical bugs on 18 vs 19 digits)
+    all_messages.sort(
+        key=lambda m: (0, int(m["msg_id"])) if str(m["msg_id"]).isdigit() else (1, m["msg_id"])
+    )
     return all_messages
 
 
