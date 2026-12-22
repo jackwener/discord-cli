@@ -63,6 +63,42 @@ def _annotate_messages(messages: list[dict], context: dict[str, str | None]) -> 
     return messages
 
 
+async def sync_channel_and_resolve(channel: str, *, limit: int = 5000) -> tuple[str, int]:
+    """Resolve CHANNEL (ID or stored name), sync incrementally, and return (channel_id, count)."""
+    with MessageDB() as db:
+        channel_id = db.resolve_channel_id(channel) or channel
+        last_id = db.get_last_msg_id(channel_id)
+        async with get_client() as client:
+            context = await _fetch_channel_context(client, channel_id)
+            messages = await fetch_messages(client, channel_id, limit=limit, after=last_id)
+            _annotate_messages(messages, context)
+            inserted = db.insert_batch(messages)
+            return channel_id, inserted
+
+
+async def sync_all_channels(*, limit: int = 5000) -> dict[str, int]:
+    """Discover and incrementally sync accessible guild text channels."""
+    results: dict[str, int] = {}
+    with MessageDB() as db:
+        async with get_client() as client:
+            guilds = await list_guilds(client)
+            for guild in guilds:
+                for ch in await list_channels(client, guild["id"]):
+                    ch_id = ch["id"]
+                    last_id = db.get_last_msg_id(ch_id)
+                    messages = await fetch_messages(client, ch_id, limit=limit, after=last_id)
+                    _annotate_messages(
+                        messages,
+                        {
+                            "guild_id": guild["id"],
+                            "guild_name": guild["name"],
+                            "channel_name": ch["name"],
+                        },
+                    )
+                    results[ch_id] = db.insert_batch(messages)
+    return results
+
+
 def _format_message(msg: dict, *, include_channel: bool = False) -> str:
     """Format a single message for console output."""
     ts = str(msg.get("timestamp", ""))[:19]
