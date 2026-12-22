@@ -123,6 +123,47 @@ async def list_channels(client: httpx.AsyncClient, guild_id: str) -> list[dict]:
     return sorted(results, key=lambda x: x["position"])
 
 
+def _format_dm_name(ch: dict) -> str:
+    """Build a human-readable display name for a 1:1 or group DM channel."""
+    if ch.get("name"):
+        return str(ch["name"])
+    recipients = ch.get("recipients") or []
+    names = [r.get("global_name") or r.get("username") or r.get("id", "?") for r in recipients]
+    return ", ".join(names) if names else str(ch.get("id", "dm"))
+
+
+async def list_dms(client: httpx.AsyncClient) -> list[dict]:
+    """List open 1:1 and group DM channels for the current user."""
+    data = await _get(client, "/users/@me/channels")
+    results = []
+    for ch in data:
+        ch_type = ch.get("type")
+        if ch_type not in {1, 3}:
+            continue
+        recipients = ch.get("recipients") or []
+        results.append(
+            {
+                "id": ch["id"],
+                "name": _format_dm_name(ch),
+                "type": "group_dm" if ch_type == 3 else "dm",
+                "recipients": [
+                    {
+                        "id": r.get("id"),
+                        "username": r.get("username"),
+                        "global_name": r.get("global_name"),
+                    }
+                    for r in recipients
+                ],
+                "last_message_id": ch.get("last_message_id"),
+            }
+        )
+    results.sort(
+        key=lambda c: int(c["last_message_id"]) if str(c.get("last_message_id") or "").isdigit() else 0,
+        reverse=True,
+    )
+    return results
+
+
 async def fetch_messages(
     client: httpx.AsyncClient,
     channel_id: str,
