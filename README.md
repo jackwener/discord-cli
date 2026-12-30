@@ -111,6 +111,8 @@ discord timeline --by hour --json
 | `dc search GUILD KEYWORD [-c CHANNEL_ID] [--json]` | Use Discord native search |
 | `dc members GUILD [--max 50] [--json]` | List guild members |
 | `dc info GUILD [--json]` | Show guild info |
+| `dc threads GUILD [-c CHANNEL_ID] [--json]` | List active threads in a guild or forum |
+| `dc sweep GUILD KEYWORD... [-n 25] [--threads N] [--json]` | Sweep forum channels to discover and inspect threads |
 
 ### Local Query
 

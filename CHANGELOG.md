@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Add `dc threads` command to discover and list active threads in a guild or forum channel.
+- Add `dc sweep` command to sweep forum channels by keywords, partitioning thread hits and reporting discovery metrics.
+- Distinguish forum channels (`type: 15`) in `dc channels` and provide informative guidance in `dc history` / `dc sync` to prevent misleading zero-message reads.
+
 ## 0.2.3
 
 - Add public-release readiness improvements for documentation, packaging, and CI.

@@ -109,6 +109,8 @@ discord timeline --by hour --json
 | `dc search GUILD KEYWORD [-c CHANNEL_ID] [--json]` | 使用 Discord 原生搜索 |
 | `dc members GUILD [--max 50] [--json]` | 列出 guild 成员 |
 | `dc info GUILD [--json]` | 查看 guild 详情 |
+| `dc threads GUILD [-c CHANNEL_ID] [--json]` | 列出 guild 或论坛频道内的活跃线程/帖子 (threads) |
+| `dc sweep GUILD KEYWORD... [-n 25] [--threads N] [--json]` | 按关键词扫描论坛频道发现并检视帖子 (threads) |
 
 ### 本地查询
 
