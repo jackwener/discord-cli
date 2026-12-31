@@ -1,31 +1,56 @@
 """Query commands — search, stats, today, top, timeline."""
 
+import asyncio
 from collections import defaultdict
 
 import click
 from rich.console import Console
 from rich.table import Table
 
+from ..db import MessageDB
 from ._channels import resolve_channel_id_or_raise
 from ._output import emit_structured, structured_output_options
-from ..db import MessageDB
+from .discord_cmds import sync_all_channels, sync_channel_and_resolve
 
 console = Console(stderr=True)
+
+
+def _maybe_sync_first(channel: str | None, sync_first: bool, sync_limit: int) -> None:
+    """Sync a single channel (when specified) or all channels before querying."""
+    if not sync_first:
+        return
+    if channel:
+        with MessageDB() as db:
+            if len(db.find_channels(channel)) > 1:
+                return
+        asyncio.run(sync_channel_and_resolve(channel, limit=sync_limit))
+        return
+    asyncio.run(sync_all_channels(limit=sync_limit))
 
 
 @click.group("query", invoke_without_command=True)
 def query_group():
     """Query and analysis commands (registered at top-level)."""
-    pass
 
 
 @query_group.command("search")
 @click.argument("keyword")
-@click.option("-c", "--channel", help="Filter by channel name")
+@click.option("-c", "--channel", help="Filter by channel (ID or stored name)")
 @click.option("-n", "--limit", default=50, help="Max results")
+@click.option("--sync-first", "--live", "sync_first", is_flag=True, help="Sync before searching")
+@click.option("--sync-limit", default=5000, show_default=True, help="Max messages per channel")
 @structured_output_options
-def search(keyword: str, channel: str | None, limit: int, as_json: bool, as_yaml: bool):
+def search(
+    keyword: str,
+    channel: str | None,
+    limit: int,
+    sync_first: bool,
+    sync_limit: int,
+    as_json: bool,
+    as_yaml: bool,
+):
     """Search stored messages by KEYWORD."""
+    _maybe_sync_first(channel, sync_first, sync_limit)
     with MessageDB() as db:
         channel_id = resolve_channel_id_or_raise(db, channel) if channel else None
         results = db.search(keyword, channel_id=channel_id, limit=limit)
@@ -53,12 +78,23 @@ def search(keyword: str, channel: str | None, limit: int, as_json: bool, as_yaml
 
 
 @query_group.command("recent")
-@click.option("-c", "--channel", help="Filter by channel name")
+@click.option("-c", "--channel", help="Filter by channel (ID or stored name)")
 @click.option("--hours", type=int, help="Only show messages from last N hours")
 @click.option("-n", "--limit", default=50, help="Show last N messages")
+@click.option("--sync-first", "--live", "sync_first", is_flag=True, help="Sync before reading")
+@click.option("--sync-limit", default=5000, show_default=True, help="Max messages per channel")
 @structured_output_options
-def recent(channel: str | None, hours: int | None, limit: int, as_json: bool, as_yaml: bool):
+def recent(
+    channel: str | None,
+    hours: int | None,
+    limit: int,
+    sync_first: bool,
+    sync_limit: int,
+    as_json: bool,
+    as_yaml: bool,
+):
     """Show the most recent stored messages."""
+    _maybe_sync_first(channel, sync_first, sync_limit)
     with MessageDB() as db:
         channel_id = resolve_channel_id_or_raise(db, channel) if channel else None
         results = db.get_latest(channel_id=channel_id, hours=hours, limit=limit)
@@ -119,10 +155,15 @@ def stats(as_json: bool, as_yaml: bool):
 
 
 @query_group.command("today")
-@click.option("-c", "--channel", help="Filter by channel name")
+@click.option("-c", "--channel", help="Filter by channel (ID or stored name)")
+@click.option("--sync-first", "--live", "sync_first", is_flag=True, help="Sync before reading")
+@click.option("--sync-limit", default=5000, show_default=True, help="Max messages per channel")
 @structured_output_options
-def today(channel: str | None, as_json: bool, as_yaml: bool):
+def today(
+    channel: str | None, sync_first: bool, sync_limit: int, as_json: bool, as_yaml: bool
+):
     """Show today's messages, grouped by channel."""
+    _maybe_sync_first(channel, sync_first, sync_limit)
     with MessageDB() as db:
         channel_id = resolve_channel_id_or_raise(db, channel) if channel else None
         msgs = db.get_today(channel_id=channel_id)
@@ -155,12 +196,23 @@ def today(channel: str | None, as_json: bool, as_yaml: bool):
 
 
 @query_group.command("top")
-@click.option("-c", "--channel", help="Filter by channel name")
+@click.option("-c", "--channel", help="Filter by channel (ID or stored name)")
 @click.option("--hours", type=int, help="Only count messages within N hours")
 @click.option("-n", "--limit", default=20, help="Top N senders")
+@click.option("--sync-first", "--live", "sync_first", is_flag=True, help="Sync before computing")
+@click.option("--sync-limit", default=5000, show_default=True, help="Max messages per channel")
 @structured_output_options
-def top(channel: str | None, hours: int | None, limit: int, as_json: bool, as_yaml: bool):
+def top(
+    channel: str | None,
+    hours: int | None,
+    limit: int,
+    sync_first: bool,
+    sync_limit: int,
+    as_json: bool,
+    as_yaml: bool,
+):
     """Show most active senders."""
+    _maybe_sync_first(channel, sync_first, sync_limit)
     with MessageDB() as db:
         channel_id = resolve_channel_id_or_raise(db, channel) if channel else None
         results = db.top_senders(channel_id=channel_id, hours=hours, limit=limit)
@@ -194,12 +246,23 @@ def top(channel: str | None, hours: int | None, limit: int, as_json: bool, as_ya
 
 
 @query_group.command("timeline")
-@click.option("-c", "--channel", help="Filter by channel name")
+@click.option("-c", "--channel", help="Filter by channel (ID or stored name)")
 @click.option("--hours", type=int, help="Only show last N hours")
 @click.option("--by", "granularity", type=click.Choice(["day", "hour"]), default="day")
+@click.option("--sync-first", "--live", "sync_first", is_flag=True, help="Sync before building")
+@click.option("--sync-limit", default=5000, show_default=True, help="Max messages per channel")
 @structured_output_options
-def timeline(channel: str | None, hours: int | None, granularity: str, as_json: bool, as_yaml: bool):
+def timeline(
+    channel: str | None,
+    hours: int | None,
+    granularity: str,
+    sync_first: bool,
+    sync_limit: int,
+    as_json: bool,
+    as_yaml: bool,
+):
     """Show message activity over time as a bar chart."""
+    _maybe_sync_first(channel, sync_first, sync_limit)
     with MessageDB() as db:
         channel_id = resolve_channel_id_or_raise(db, channel) if channel else None
         results = db.timeline(channel_id=channel_id, hours=hours, granularity=granularity)

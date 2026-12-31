@@ -27,3 +27,4 @@ error:
 - query commands return arrays or dicts under `data`
 - `status` returns `data.authenticated` plus `data.user`
 - `whoami` returns `data.user`
+- `export -f json|yaml` expands `raw_json` from a JSON string into an object when present

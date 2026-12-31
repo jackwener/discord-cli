@@ -190,3 +190,113 @@ def test_whoami_auto_yaml_when_stdout_is_not_tty(monkeypatch):
     payload = yaml.safe_load(result.output)
     assert payload["ok"] is True
     assert payload["data"]["user"]["username"] == "alice"
+
+
+def test_export_stdout_and_expanded_raw_json(tmp_path, monkeypatch):
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "messages.db"))
+    with MessageDB() as db:
+        db.insert_batch(
+            [
+                {
+                    "msg_id": "2",
+                    "channel_id": "c-1",
+                    "channel_name": "general",
+                    "guild_id": "g-1",
+                    "guild_name": "Dev",
+                    "sender_id": "u-1",
+                    "sender_name": "Alice",
+                    "content": "[sticker: wave]",
+                    "raw_json": {"stickers": [{"name": "wave"}]},
+                    "timestamp": "2026-03-10T01:00:00+00:00",
+                }
+            ]
+        )
+
+    runner = CliRunner()
+    res_json = runner.invoke(cli, ["export", "general", "--offline", "-f", "json"])
+    assert res_json.exit_code == 0
+    rows = json.loads(res_json.output)
+    assert isinstance(rows[0]["raw_json"], dict)
+    assert rows[0]["raw_json"]["stickers"][0]["name"] == "wave"
+
+    res_text = runner.invoke(cli, ["export", "general", "--offline", "-f", "text"])
+    assert res_text.exit_code == 0
+    assert "[2026-03-10T01:00:00] Alice: [sticker: wave]" in res_text.output
+    assert "\x1b[" not in res_text.output
+
+
+def test_export_auto_syncs(tmp_path, monkeypatch):
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "messages.db"))
+    import discord_cli.cli.data as data_mod
+
+    async def fake_sync(channel, *, limit):
+        assert channel == "c-new"
+        assert limit == 25
+        with MessageDB() as db:
+            db.insert_batch(
+                [
+                    {
+                        "msg_id": "1",
+                        "channel_id": "c-new",
+                        "channel_name": "news",
+                        "sender_id": "u-1",
+                        "sender_name": "Alice",
+                        "content": "fresh",
+                        "timestamp": "2026-03-10T01:00:00+00:00",
+                    }
+                ]
+            )
+        return "c-new", 1
+
+    monkeypatch.setattr(data_mod, "sync_channel_and_resolve", fake_sync)
+    runner = CliRunner()
+    res = runner.invoke(cli, ["export", "c-new", "-n", "25", "-f", "json"])
+    assert res.exit_code == 0
+    assert json.loads(res.output)[0]["content"] == "fresh"
+
+
+def test_recent_live_syncs_single_channel(tmp_path, monkeypatch):
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "messages.db"))
+    import discord_cli.cli.query as query_mod
+
+    async def fake_sync(channel, *, limit):
+        assert channel == "c-live"
+        with MessageDB() as db:
+            db.insert_batch(
+                [
+                    {
+                        "msg_id": "1",
+                        "channel_id": "c-live",
+                        "channel_name": "live-ch",
+                        "sender_id": "u-1",
+                        "sender_name": "Alice",
+                        "content": "live hello",
+                        "timestamp": "2026-03-10T01:00:00+00:00",
+                    }
+                ]
+            )
+        return "c-live", 1
+
+    monkeypatch.setattr(query_mod, "sync_channel_and_resolve", fake_sync)
+    runner = CliRunner()
+    res = runner.invoke(cli, ["recent", "-c", "c-live", "--live", "--json"])
+    assert res.exit_code == 0
+    data = json.loads(res.output)["data"]
+    assert data[0]["content"] == "live hello"
+
+
+def test_format_export_line_rich_styles_sender_reply_and_media():
+    from discord_cli.cli.data import _format_export_line_rich
+
+    line = _format_export_line_rich(
+        {
+            "timestamp": "2026-03-10T01:00:00+00:00",
+            "sender_id": "123",
+            "sender_name": "Alice",
+            "reply_to_msg_id": "99",
+            "content": "look\n[sticker: wave]",
+        }
+    )
+    assert line.plain == "[2026-03-10T01:00:00] Alice (↩99): look\n[sticker: wave]"
+    assert any(s.style == "dim" for s in line.spans)
+    assert any(s.style == "italic yellow" for s in line.spans)
