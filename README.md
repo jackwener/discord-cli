@@ -31,7 +31,7 @@ discord-cli uses the Discord HTTP API with a **user token** from your local sess
 - `discord dc sync-all` discovers accessible text channels and bootstraps from the API
 - Query commands support `--yaml` and `--json` for scripting and AI agent integration
 - Non-TTY stdout defaults to YAML; override with `OUTPUT=yaml|json|rich|auto`
-- Structured output contract: [SCHEMA.md](./SCHEMA.md)
+- Structured output contract: [skills/discord-cli/references/schema.md](./skills/discord-cli/references/schema.md)
 
 > **AI Agent Tip:** Prefer `--yaml` for structured output unless a strict JSON parser is required. Use `-n` to limit results.
 - Safer local channel resolution for `search`, `recent`, `today`, `export`, and `purge`
@@ -136,7 +136,13 @@ discord timeline --by hour --json
 - `discord dc sync-all` now bootstraps by discovering guilds and channels through the API, so it works on a fresh database.
 - Channel names are resolved against the local database. If a name matches multiple channels, the CLI will stop and ask you to use a more specific name or a channel ID.
 
-discord-cli also ships with [SKILL.md](./SKILL.md) for agent integration.
+discord-cli bundles an agent skill ([skills/discord-cli](./skills/discord-cli/SKILL.md)) in the CLI itself:
+
+```bash
+discord --skill                                    # print SKILL.md
+discord --skill show references/schema.md          # print another skill file
+discord --skill export | tar xf - -C ~/.claude/skills   # install into an agent skills dir
+```
 
 ## Development
 

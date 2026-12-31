@@ -1,19 +1,18 @@
 ---
 name: discord-cli
-description: Discord CLI with YAML-first structured output for AI agents — fetch chat history, search messages, sync channels, and AI analysis
+description: Discord CLI with YAML-first structured output for AI agents — fetch chat history, search messages, sync channels, and query a local SQLite cache
 author: jackwener
 version: "0.2.8"
 tags:
   - discord
   - chat
   - sync
-  - ai-analysis
   - cli
 ---
 
 # discord-cli Skill
 
-CLI tool for Discord — fetch chat history, search messages, sync channels, AI analysis.
+CLI tool for Discord — fetch chat history, search messages, sync channels, query local cache.
 
 ## Agent Defaults
 
@@ -24,7 +23,7 @@ When you need machine-readable output:
 3. Use `-o <file>` with `export` to save large datasets to a file.
 4. Prefer specific queries over broad ones. Example: use `discord search "keyword" -c general --yaml` instead of scanning all channels.
 5. Non-TTY stdout defaults to YAML automatically. Use `OUTPUT=yaml|json|rich|auto` to override.
-6. All machine-readable output uses the envelope documented in [SCHEMA.md](./SCHEMA.md).
+6. All machine-readable output uses the envelope documented in [references/schema.md](references/schema.md).
 
 ## Prerequisites
 
