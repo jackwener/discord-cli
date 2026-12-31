@@ -9,6 +9,7 @@ from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.table import Table
 
 from ..client import (
+    download_attachment,
     fetch_messages,
     get_client,
     get_guild_info,
@@ -117,6 +118,43 @@ def dc_guilds(as_json: bool, as_yaml: bool):
 
     console.print(table)
     console.print(f"\nTotal: {len(guilds)} servers")
+
+
+@discord_group.command("download")
+@click.argument("channel")
+@click.argument("msg_id")
+@click.option("-o", "--output", "output_path", default=None, help="Output file path or directory")
+@click.option("--index", default=0, type=int, help="Attachment index (default: 0)")
+@structured_output_options
+def dc_download(
+    channel: str, msg_id: str, output_path: str | None, index: int, as_json: bool, as_yaml: bool
+):
+    """Download an attachment from CHANNEL MSG_ID."""
+
+    async def _run():
+        with MessageDB() as db:
+            channel_id = db.resolve_channel_id(channel) or channel
+        async with get_client() as client:
+            return await download_attachment(
+                client, channel_id, msg_id, output_path=output_path, index=index
+            )
+
+    path = asyncio.run(_run())
+    if path is None:
+        if emit_error(
+            "attachment_not_found",
+            f"No attachment found for {channel} #{msg_id}.",
+            as_json=as_json,
+            as_yaml=as_yaml,
+        ):
+            raise SystemExit(1) from None
+        console.print(f"[yellow]No attachment found for {channel} #{msg_id}.[/yellow]")
+        return
+
+    payload = {"downloaded": True, "path": str(path), "channel": channel, "msg_id": msg_id}
+    if emit_structured(payload, as_json=as_json, as_yaml=as_yaml):
+        return
+    console.print(f"[green]✓[/green] Downloaded to {path}")
 
 
 @discord_group.command("channels")

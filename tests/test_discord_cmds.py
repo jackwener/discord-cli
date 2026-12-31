@@ -159,3 +159,25 @@ def test_dc_sync_all_discovers_channels_from_api(tmp_path, monkeypatch):
     assert [msg["msg_id"] for msg in stored] == ["101"]
     assert stored[0]["guild_name"] == "Dev"
     assert stored[0]["channel_name"] == "general"
+
+
+def test_dc_download_yaml(tmp_path, monkeypatch):
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "messages.db"))
+    out = tmp_path / "pic.png"
+
+    @asynccontextmanager
+    async def fake_get_client():
+        yield object()
+
+    async def fake_download(client, channel_id, msg_id, *, output_path=None, index=0):
+        assert channel_id == "c-1"
+        assert msg_id == "101"
+        return out
+
+    monkeypatch.setattr(discord_cmds, "get_client", fake_get_client)
+    monkeypatch.setattr(discord_cmds, "download_attachment", fake_download)
+
+    runner = CliRunner()
+    result = runner.invoke(cli, ["dc", "download", "c-1", "101", "-o", str(out), "--yaml"])
+    assert result.exit_code == 0
+    assert "downloaded: true" in result.output
