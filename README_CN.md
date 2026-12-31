@@ -92,7 +92,7 @@ discord timeline --by hour --json
 
 | 命令 | 说明 |
 |------|------|
-| `auth [--save]` | 从本地 Discord/浏览器会话提取 token |
+| `auth [--save] [--env-file PATH]` | 从本地 Discord/浏览器会话提取 token；`--save` 写入 `~/.config/discord-cli/.env` |
 | `status` | 检查当前 token 是否有效 |
 | `whoami [--json]` | 查看当前账号资料 |
 

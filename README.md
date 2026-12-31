@@ -94,7 +94,7 @@ discord timeline --by hour --json
 
 | Command | Description |
 |---------|-------------|
-| `auth [--save]` | Extract a token from local Discord/browser session |
+| `auth [--save] [--env-file PATH]` | Extract a token from local Discord/browser session; `--save` writes `~/.config/discord-cli/.env` |
 | `status` | Check if the configured token is valid |
 | `whoami [--json]` | Show the current Discord profile |
 
