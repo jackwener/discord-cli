@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import suppress
+from datetime import datetime, timedelta, timezone
 
 import click
 from rich.console import Console
@@ -17,6 +18,7 @@ from ..client import (
     list_members,
     resolve_guild_id,
     search_guild_messages,
+    snowflake_to_datetime,
 )
 from ..db import MessageDB
 from ._output import emit_error, emit_structured, structured_output_options
@@ -307,8 +309,19 @@ def dc_tail(channel: str, limit: int, interval: float, poll_limit: int, store: b
 
 @discord_group.command("sync-all")
 @click.option("-n", "--limit", default=5000, help="Max messages per channel")
-def dc_sync_all(limit: int):
-    """Sync ALL channels in the database."""
+@click.option(
+    "--active-days",
+    default=None,
+    type=int,
+    help="Only sync channels active within the last N days",
+)
+def dc_sync_all(limit: int, active_days: int | None):
+    """Sync all guild channels, skipping unchanged ones via last_message_id."""
+    cutoff = (
+        datetime.now(timezone.utc) - timedelta(days=active_days)
+        if active_days is not None
+        else None
+    )
 
     async def _run():
         with MessageDB() as db:
@@ -324,6 +337,7 @@ def dc_sync_all(limit: int):
                                 "guild_name": guild["name"],
                                 "channel_id": channel["id"],
                                 "channel_name": channel["name"],
+                                "last_message_id": channel.get("last_message_id"),
                             }
                         )
 
@@ -340,22 +354,43 @@ def dc_sync_all(limit: int):
                 results: dict[str, int] = {}
                 for ch in channels:
                     ch_id = ch["channel_id"]
+                    assert ch_id is not None
                     ch_name = ch.get("channel_name") or ch_id
+                    label = f"{ch['guild_name']} > #{ch_name}" if ch.get("guild_name") else ch_name
+                    remote_last_id = ch.get("last_message_id")
+                    if cutoff is not None and remote_last_id and str(remote_last_id).isdigit():
+                        if snowflake_to_datetime(remote_last_id) < cutoff:
+                            results[ch_id] = 0
+                            console.print(f"  [dim]↷ {label}: inactive[/dim]")
+                            continue
+
                     last_id = db.get_last_msg_id(ch_id)
+                    if (
+                        last_id
+                        and remote_last_id
+                        and str(last_id).isdigit()
+                        and str(remote_last_id).isdigit()
+                        and int(remote_last_id) <= int(last_id)
+                    ):
+                        results[ch_id] = 0
+                        console.print(f"  [dim]↷ {label}: unchanged[/dim]")
+                        continue
+
                     try:
                         messages = await fetch_messages(client, ch_id, limit=limit, after=last_id)
                         for msg in messages:
+                            msg["guild_id"] = ch.get("guild_id")
                             msg["guild_name"] = ch.get("guild_name")
                             msg["channel_name"] = ch.get("channel_name")
                         inserted = db.insert_batch(messages)
-                        results[ch_name] = inserted
+                        results[ch_id] = inserted
                         if inserted > 0:
-                            console.print(f"  [green]✓[/green] {ch_name}: +{inserted}")
+                            console.print(f"  [green]✓[/green] {label}: +{inserted}")
                         else:
-                            console.print(f"  [dim]✓ {ch_name}: no new messages[/dim]")
+                            console.print(f"  [dim]✓ {label}: no new messages[/dim]")
                     except Exception as e:
-                        console.print(f"  [red]✗ {ch_name}: {e}[/red]")
-                        results[ch_name] = 0
+                        console.print(f"  [red]✗ {label}: {e}[/red]")
+                        results[ch_id] = 0
                 return results
 
     results = asyncio.run(_run())

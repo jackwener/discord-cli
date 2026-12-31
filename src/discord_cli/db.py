@@ -117,10 +117,18 @@ class MessageDB:
         try:
             before = self.conn.total_changes
             self.conn.executemany(
-                """INSERT OR IGNORE INTO messages
+                """INSERT INTO messages
                    (platform, guild_id, guild_name, channel_id, channel_name,
                     msg_id, sender_id, sender_name, content, timestamp, raw_json)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(platform, channel_id, msg_id) DO UPDATE SET
+                       guild_id = COALESCE(messages.guild_id, excluded.guild_id),
+                       guild_name = COALESCE(messages.guild_name, excluded.guild_name)
+                   WHERE (
+                       messages.guild_id IS NULL AND excluded.guild_id IS NOT NULL
+                   ) OR (
+                       messages.guild_name IS NULL AND excluded.guild_name IS NOT NULL
+                   )""",
                 rows,
             )
             self.conn.commit()
@@ -267,9 +275,13 @@ class MessageDB:
         return [dict(r) for r in rows]
 
     def get_last_msg_id(self, channel_id: str) -> str | None:
-        """Get the latest msg_id for a channel, used for incremental sync."""
+        """Get the numerically latest snowflake msg_id for a channel."""
         row = self.conn.execute(
-            "SELECT MAX(msg_id) FROM messages WHERE channel_id = ?", (channel_id,)
+            """SELECT msg_id FROM messages
+               WHERE channel_id = ?
+               ORDER BY CAST(msg_id AS INTEGER) DESC
+               LIMIT 1""",
+            (channel_id,),
         ).fetchone()
         return row[0] if row and row[0] is not None else None
 
