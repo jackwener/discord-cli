@@ -82,3 +82,33 @@ def test_top_senders_groups_by_sender_id_not_name(tmp_path, monkeypatch):
 
     assert len(top) == 2
     assert {row["sender_id"] for row in top} == {"u-1", "u-2"}
+
+
+def test_find_channels_supports_guild_scope_and_hash_prefix(tmp_path, monkeypatch):
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "messages.db"))
+
+    with MessageDB() as db:
+        db.insert_batch(
+            [
+                {
+                    "msg_id": "1",
+                    "channel_id": "c-a",
+                    "channel_name": "general",
+                    "guild_id": "g-a",
+                    "guild_name": "Alpha",
+                    "content": "hi",
+                    "timestamp": datetime(2026, 3, 10, 1, 0, tzinfo=timezone.utc),
+                },
+                {
+                    "msg_id": "2",
+                    "channel_id": "c-b",
+                    "channel_name": "general",
+                    "guild_id": "g-b",
+                    "guild_name": "Beta",
+                    "content": "yo",
+                    "timestamp": datetime(2026, 3, 10, 2, 0, tzinfo=timezone.utc),
+                },
+            ]
+        )
+        assert db.resolve_channel_id("Alpha > #general") == "c-a"
+        assert db.resolve_channel_id("beta > general") == "c-b"

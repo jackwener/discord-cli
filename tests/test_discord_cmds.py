@@ -159,3 +159,31 @@ def test_dc_sync_all_discovers_channels_from_api(tmp_path, monkeypatch):
     assert [msg["msg_id"] for msg in stored] == ["101"]
     assert stored[0]["guild_name"] == "Dev"
     assert stored[0]["channel_name"] == "general"
+
+
+def test_dc_dms_lists_and_caches_dm_metadata(tmp_path, monkeypatch):
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "messages.db"))
+
+    @asynccontextmanager
+    async def fake_get_client():
+        yield object()
+
+    async def fake_list_dms(client):
+        return [
+            {
+                "id": "dm-1",
+                "name": "Alice",
+                "type": "dm",
+                "recipients": [{"id": "u-1", "username": "alice", "global_name": "Alice"}],
+                "last_message_id": "777",
+            }
+        ]
+
+    monkeypatch.setattr(discord_cmds, "get_client", fake_get_client)
+    monkeypatch.setattr(discord_cmds, "list_dms", fake_list_dms)
+
+    runner = CliRunner()
+    result = runner.invoke(cli, ["dc", "dms", "--yaml"])
+    assert result.exit_code == 0
+    assert "Alice" in result.output
+    assert "dm-1" in result.output

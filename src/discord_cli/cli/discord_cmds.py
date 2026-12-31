@@ -9,10 +9,12 @@ from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.table import Table
 
 from ..client import (
+    _format_dm_name,
     fetch_messages,
     get_client,
     get_guild_info,
     list_channels,
+    list_dms,
     list_guilds,
     list_members,
     resolve_guild_id,
@@ -31,26 +33,34 @@ def discord_group():
 
 
 async def _fetch_channel_context(client, channel_id: str) -> dict[str, str | None]:
-    """Resolve channel and guild names for a channel."""
+    """Resolve channel and guild names for a guild channel or DM."""
     channel_name = None
     guild_name = None
     guild_id = None
+    channel_type = None
 
     with suppress(Exception):
         response = await client.get(f"/channels/{channel_id}")
         if response.status_code == 200:
             data = response.json()
-            channel_name = data.get("name")
-            guild_id = data.get("guild_id")
-            if guild_id:
-                guild = await get_guild_info(client, guild_id)
-                if guild:
-                    guild_name = guild.get("name")
+            ch_type = data.get("type")
+            if ch_type in {1, 3}:
+                channel_type = "group_dm" if ch_type == 3 else "dm"
+                channel_name = _format_dm_name(data)
+            else:
+                channel_type = "guild_text"
+                channel_name = data.get("name")
+                guild_id = data.get("guild_id")
+                if guild_id:
+                    guild = await get_guild_info(client, guild_id)
+                    if guild:
+                        guild_name = guild.get("name")
 
     return {
         "channel_name": channel_name,
         "guild_name": guild_name,
         "guild_id": guild_id,
+        "channel_type": channel_type,
     }
 
 
@@ -117,6 +127,42 @@ def dc_guilds(as_json: bool, as_yaml: bool):
 
     console.print(table)
     console.print(f"\nTotal: {len(guilds)} servers")
+
+
+@discord_group.command("dms")
+@structured_output_options
+def dc_dms(as_json: bool, as_yaml: bool):
+    """List open 1:1 and group DM channels."""
+
+    async def _run():
+        async with get_client() as client:
+            return await list_dms(client)
+
+    dms = asyncio.run(_run())
+    if dms:
+        with MessageDB() as db:
+            for dm in dms:
+                db.upsert_channel(
+                    channel_id=dm["id"],
+                    channel_name=dm["name"],
+                    guild_id=None,
+                    guild_name=None,
+                    channel_type=dm["type"],
+                )
+
+    if emit_structured(dms, as_json=as_json, as_yaml=as_yaml):
+        return
+
+    table = Table(title="Discord DMs")
+    table.add_column("ID", style="dim")
+    table.add_column("Name", style="bold")
+    table.add_column("Type", style="cyan")
+
+    for dm in dms:
+        table.add_row(dm["id"], dm["name"], dm["type"])
+
+    console.print(table)
+    console.print(f"\nTotal: {len(dms)} DMs")
 
 
 @discord_group.command("channels")

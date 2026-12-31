@@ -29,6 +29,17 @@ CREATE TABLE IF NOT EXISTS messages (
     raw_json      TEXT,
     UNIQUE(platform, channel_id, msg_id)
 );
+
+CREATE TABLE IF NOT EXISTS channels (
+    platform      TEXT    NOT NULL DEFAULT 'discord',
+    channel_id    TEXT    NOT NULL,
+    channel_name  TEXT,
+    guild_id      TEXT,
+    guild_name    TEXT,
+    channel_type  TEXT,
+    updated_at    TEXT,
+    UNIQUE(platform, channel_id)
+);
 """
 
 _CREATE_INDEX = """
@@ -94,6 +105,33 @@ class MessageDB:
         self.close()
         return False
 
+    def upsert_channel(
+        self,
+        *,
+        platform: str = "discord",
+        channel_id: str,
+        channel_name: str | None = None,
+        guild_id: str | None = None,
+        guild_name: str | None = None,
+        channel_type: str | None = None,
+    ) -> None:
+        """Insert or update cached channel metadata."""
+        updated_at = datetime.now(timezone.utc).isoformat()
+        self.conn.execute(
+            """INSERT INTO channels
+                   (platform, channel_id, channel_name, guild_id, guild_name,
+                    channel_type, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(platform, channel_id) DO UPDATE SET
+                   channel_name = COALESCE(excluded.channel_name, channels.channel_name),
+                   guild_id = COALESCE(excluded.guild_id, channels.guild_id),
+                   guild_name = COALESCE(excluded.guild_name, channels.guild_name),
+                   channel_type = COALESCE(excluded.channel_type, channels.channel_type),
+                   updated_at = excluded.updated_at""",
+            (platform, channel_id, channel_name, guild_id, guild_name, channel_type, updated_at),
+        )
+        self.conn.commit()
+
     def insert_batch(self, messages: list[dict], platform: str = "discord") -> int:
         """Batch insert messages. Returns rows actually inserted (excluding dupes)."""
         if not messages:
@@ -140,18 +178,43 @@ class MessageDB:
             return None
 
     def find_channels(self, channel_str: str) -> list[dict]:
-        """Find candidate stored channels by ID, exact name, or partial name."""
-        channels = self.get_channels()
-        query = channel_str.lower()
+        """Find candidate stored channels by ID, 'Guild > #channel', exact name, or partial."""
+        raw = channel_str.strip()
+        if not raw:
+            return []
 
-        exact_id_matches = [c for c in channels if c["channel_id"] == channel_str]
+        channels = self.get_channels()
+
+        exact_id_matches = [c for c in channels if c["channel_id"] == raw]
         if exact_id_matches:
             return exact_id_matches
 
+        if ">" in raw:
+            guild_part, ch_part = (part.strip() for part in raw.split(">", 1))
+            guild_q = guild_part.lower()
+            ch_q = ch_part.lstrip("#").lower()
+            scoped_exact = [
+                c
+                for c in channels
+                if (c.get("guild_name") and guild_q in c["guild_name"].lower())
+                and (c.get("channel_name") and c["channel_name"].lstrip("#").lower() == ch_q)
+            ]
+            if scoped_exact:
+                return scoped_exact
+            scoped_partial = [
+                c
+                for c in channels
+                if (c.get("guild_name") and guild_q in c["guild_name"].lower())
+                and (c.get("channel_name") and ch_q in c["channel_name"].lstrip("#").lower())
+            ]
+            if scoped_partial:
+                return scoped_partial
+
+        query = raw.lstrip("#").lower()
         exact_name_matches = [
             c
             for c in channels
-            if c.get("channel_name") and c["channel_name"].lower() == query
+            if c.get("channel_name") and c["channel_name"].lstrip("#").lower() == query
         ]
         if exact_name_matches:
             return exact_name_matches
@@ -159,7 +222,8 @@ class MessageDB:
         return [
             c
             for c in channels
-            if c.get("channel_name") and query in c["channel_name"].lower()
+            if (c.get("channel_name") and query in c["channel_name"].lstrip("#").lower())
+            or (c.get("guild_name") and query in c["guild_name"].lower())
         ]
 
     def resolve_channel(self, channel_str: str) -> dict:
@@ -255,13 +319,19 @@ class MessageDB:
         return [dict(r) for r in rows]
 
     def get_channels(self) -> list[dict]:
-        """Get all known channels with message counts."""
+        """Get all known channels with message counts and cached metadata."""
         rows = self.conn.execute(
-            """SELECT channel_id, channel_name, guild_id, guild_name,
-                      COUNT(*) as msg_count,
-                      MIN(timestamp) as first_msg, MAX(timestamp) as last_msg
-               FROM messages
-               GROUP BY channel_id
+            """SELECT m.channel_id,
+                      COALESCE(c.channel_name, m.channel_name) AS channel_name,
+                      COALESCE(c.guild_id, m.guild_id) AS guild_id,
+                      COALESCE(c.guild_name, m.guild_name) AS guild_name,
+                      c.channel_type AS channel_type,
+                      COUNT(*) AS msg_count,
+                      MIN(m.timestamp) AS first_msg,
+                      MAX(m.timestamp) AS last_msg
+               FROM messages m
+               LEFT JOIN channels c ON c.platform = m.platform AND c.channel_id = m.channel_id
+               GROUP BY m.channel_id
                ORDER BY msg_count DESC"""
         ).fetchall()
         return [dict(r) for r in rows]
