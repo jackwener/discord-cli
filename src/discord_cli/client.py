@@ -193,7 +193,13 @@ def _parse_message(msg: dict, channel_id: str) -> dict:
     if msg.get("content"):
         content_parts.append(msg["content"])
     for att in msg.get("attachments", []):
-        content_parts.append(f"[attachment: {att.get('filename', 'file')}]")
+        filename = att.get("filename", "file")
+        # Preserve the CDN URL so images/files stay retrievable from stored content.
+        url = att.get("url") or att.get("proxy_url")
+        if url:
+            content_parts.append(f"[attachment: {filename}]({url})")
+        else:
+            content_parts.append(f"[attachment: {filename}]")
     for embed in msg.get("embeds", []):
         if title := embed.get("title"):
             content_parts.append(f"[embed: {title}]")
